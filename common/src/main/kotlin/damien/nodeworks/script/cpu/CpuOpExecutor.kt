@@ -1759,14 +1759,8 @@ class CpuOpExecutor(private val cpu: CraftingCoreBlockEntity) : CraftScheduler.O
             serial = false
         )
         val resumeJob = ProcessingJob(syntheticApi, cpu, lvl, scheduler, pending, resumeOutputs, op.id)
-        val getters = info.pullTargets.mapIndexed { i, (pos, face) ->
-            // A target the handler limited to some slots stays limited to them.
-            val slots = info.pullSlots.getOrNull(i)
-            damien.nodeworks.script.CardHandle.StorageGetter {
-                if (slots != null) PlatformServices.storage.getSlottedStorage(targetLevel, pos, face)?.filteredBySlots(slots)
-                else PlatformServices.storage.getItemStorage(targetLevel, pos, face)
-            }
-        }
+        // A target the handler limited to some slots stays limited to them.
+        val getters = ProcessingJob.targetGetters(targetLevel, info.pullTargets, null, info.pullSlots)
         cpu.setCrafting(true, outputItemId.substringAfter(':').replace('_', ' '))
         resumeJob.startPoll(getters)
 
