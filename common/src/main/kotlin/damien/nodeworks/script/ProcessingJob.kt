@@ -160,6 +160,9 @@ class ProcessingJob(
      *  reload polls the right world. Set when a pull is registered. */
     private var pullDimension: net.minecraft.resources.ResourceKey<net.minecraft.world.level.Level>? = null
 
+    /** Slot limit of each pull target, see [CraftingCoreBlockEntity.OpResumeInfo.pullSlots]. */
+    private var pullSlots: List<Set<Int>?> = emptyList()
+
     /** The machines this job pulls from (packed BlockPos), captured at pull time.
      *  Drives the sole-ownership check for the greedy paths (surplus vacuuming and
      *  the post-completion sweep). Empty on the resume path, which disables both:
@@ -199,6 +202,7 @@ class ProcessingJob(
             override fun invoke(args: Varargs): Varargs {
                 val getters = mutableListOf<CardHandle.StorageGetter>()
                 val pullTargets = mutableListOf<Pair<net.minecraft.core.BlockPos, net.minecraft.core.Direction>>()
+                val targetSlots = mutableListOf<Set<Int>?>()
                 for (i in 2..args.narg()) {
                     val arg = args.arg(i)
                     if (!arg.istable()) throw LuaError("job:pull() expects CardHandle arguments")
@@ -218,6 +222,10 @@ class ProcessingJob(
                             net.minecraft.core.BlockPos.of(packed) to
                                 net.minecraft.core.Direction.values()[faceVal.toint()]
                         )
+                        targetSlots.add(
+                            arg.get("_targetSlots").takeIf { it.isstring() }?.tojstring()
+                                ?.split(',')?.mapNotNull { it.toIntOrNull() }?.toSet()
+                        )
                     }
                     if (pullDimension == null) {
                         pullDimension = arg.get("_targetDim").takeIf { it.isstring() }?.tojstring()
@@ -227,6 +235,7 @@ class ProcessingJob(
                 }
                 if (getters.isEmpty()) throw LuaError("job:pull() requires at least one card argument")
                 activeTargets = pullTargets.map { it.first.asLong() }.toSet()
+                pullSlots = if (targetSlots.all { it == null }) emptyList() else targetSlots
 
                 // Try immediate extraction
                 if (tryExtract(getters)) {
@@ -397,7 +406,7 @@ class ProcessingJob(
         // Update per-op resume info so a save mid-stream resumes with the right remaining count.
         if (opId >= 0 && cpu.opResumeInfo[opId] != null) {
             val existing = cpu.opResumeInfo[opId]!!
-            cpu.setOpResume(opId, resumeInfo(existing.pullTargets, existing.dimension))
+            cpu.setOpResume(opId, resumeInfo(existing.pullTargets, existing.dimension, existing.pullSlots))
         }
         return false
     }
@@ -407,6 +416,7 @@ class ProcessingJob(
     private fun resumeInfo(
         pullTargets: List<Pair<net.minecraft.core.BlockPos, net.minecraft.core.Direction>>,
         dimension: net.minecraft.resources.ResourceKey<net.minecraft.world.level.Level>? = pullDimension,
+        slots: List<Set<Int>?> = pullSlots,
     ): CraftingCoreBlockEntity.OpResumeInfo {
         fun perOp(state: OutputState): Int {
             val group = groups.firstOrNull { it.required === state || it.optional === state } ?: return 1
@@ -422,6 +432,7 @@ class ProcessingJob(
                 CraftingCoreBlockEntity.ResumeOutput(it.template.copyWithCount(1), it.amount, perOp(it))
             },
             dimension = dimension,
+            pullSlots = slots,
         )
     }
 
@@ -610,6 +621,7 @@ class ProcessingJob(
         dimension: net.minecraft.resources.ResourceKey<net.minecraft.world.level.Level>? = null,
     ) {
         pullDimension = dimension
+        pullSlots = emptyList()
         // The resume path passes no targets, which keeps the greedy paths
         // (surplus vacuum, sweep) off for it: the pre-sweep behavior.
         activeTargets = pullTargets.map { it.first.asLong() }.toSet()

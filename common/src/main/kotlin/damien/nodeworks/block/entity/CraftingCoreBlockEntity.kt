@@ -403,6 +403,9 @@ class CraftingCoreBlockEntity(
          *  (a recipe from a Receiver Antenna). Null for saves from before it was recorded,
          *  which resume in the CPU's dimension. */
         val dimension: net.minecraft.resources.ResourceKey<net.minecraft.world.level.Level>? = null,
+        /** The slots each of [pullTargets] is limited to, by index, null for the whole
+         *  inventory. Empty when no target has a limit, or for older saves. */
+        val pullSlots: List<Set<Int>?> = emptyList(),
     )
 
     /** Keyed by Operation.id. Persisted across save/load. */
@@ -1202,10 +1205,12 @@ class CraftingCoreBlockEntity(
                     }
                 }
                 val tgtsList = c.childrenList("targets")
-                for ((pos, face) in info.pullTargets) {
+                for ((i, target) in info.pullTargets.withIndex()) {
+                    val (pos, face) = target
                     val t = tgtsList.addChild()
                     t.putLong("p", pos.asLong())
                     t.putInt("f", face.ordinal)
+                    info.pullSlots.getOrNull(i)?.let { t.putIntArray("slots", it.toIntArray()) }
                 }
             }
         }
@@ -1334,17 +1339,20 @@ class CraftingCoreBlockEntity(
                 optionals += ResumeOutput(stack, o.getLongOr("ct", 0L), o.getIntOr("op", 1))
             }
             val targets = ArrayList<Pair<BlockPos, net.minecraft.core.Direction>>()
+            val targetSlots = ArrayList<Set<Int>?>()
             for (t in c.childrenListOrEmpty("targets")) {
                 val p = t.getLongOr("p", 0L)
                 val f = t.getIntOr("f", 0)
                 val faces = net.minecraft.core.Direction.entries
                 if (f !in faces.indices) continue
                 targets += BlockPos.of(p) to faces[f]
+                targetSlots += t.getIntArray("slots").map { it.toSet() }.orElse(null)
             }
             val dimension = c.getStringOr("dim", "").takeIf { it.isNotEmpty() }
                 ?.let { net.minecraft.resources.Identifier.tryParse(it) }
                 ?.let { net.minecraft.resources.ResourceKey.create(net.minecraft.core.registries.Registries.DIMENSION, it) }
-            opResumeInfo[opId] = OpResumeInfo(api, outputs, targets, outputsPerOp, optionals, dimension)
+            val pullSlots = if (targetSlots.all { it == null }) emptyList() else targetSlots
+            opResumeInfo[opId] = OpResumeInfo(api, outputs, targets, outputsPerOp, optionals, dimension, pullSlots)
         }
         // Defensive cleanup: opResumeInfo entries reference op IDs that only mean anything
         // within the loaded scheduler plan. If no plan (or different ops), drop them.

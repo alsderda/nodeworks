@@ -745,6 +745,8 @@ class CardHandle private constructor(
         table.set("_targetPos", LuaValue.valueOf(cap.adjacentPos.asLong().toString()))
         table.set("_targetDim", LuaValue.valueOf(level.dimension().identifier().toString()))
         table.set("_targetFace", LuaValue.valueOf(resolvedFace.ordinal))
+        // The slots a `:slots(...)` handle is limited to, so a resumed poll keeps the limit.
+        slotFilter?.let { table.set("_targetSlots", LuaValue.valueOf(it.sorted().joinToString(","))) }
 
         return table
     }
