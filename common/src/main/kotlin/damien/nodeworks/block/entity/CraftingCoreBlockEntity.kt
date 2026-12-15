@@ -399,6 +399,10 @@ class CraftingCoreBlockEntity(
         val outputsPerOp: List<Int> = emptyList(),
         /** Optional outputs still being collected. */
         val optionals: List<ResumeOutput> = emptyList(),
+        /** Dimension [pullTargets] are in, which is the handler's and not always the CPU's
+         *  (a recipe from a Receiver Antenna). Null for saves from before it was recorded,
+         *  which resume in the CPU's dimension. */
+        val dimension: net.minecraft.resources.ResourceKey<net.minecraft.world.level.Level>? = null,
     )
 
     /** Keyed by Operation.id. Persisted across save/load. */
@@ -1179,6 +1183,7 @@ class CraftingCoreBlockEntity(
                 val c = list.addChild()
                 c.putInt("op", opId)
                 c.putString("api", info.processingApiName)
+                info.dimension?.let { c.putString("dim", it.identifier().toString()) }
                 val outsList = c.childrenList("outputs")
                 for ((i, out) in info.outputs.withIndex()) {
                     val (template, ct) = out
@@ -1336,7 +1341,10 @@ class CraftingCoreBlockEntity(
                 if (f !in faces.indices) continue
                 targets += BlockPos.of(p) to faces[f]
             }
-            opResumeInfo[opId] = OpResumeInfo(api, outputs, targets, outputsPerOp, optionals)
+            val dimension = c.getStringOr("dim", "").takeIf { it.isNotEmpty() }
+                ?.let { net.minecraft.resources.Identifier.tryParse(it) }
+                ?.let { net.minecraft.resources.ResourceKey.create(net.minecraft.core.registries.Registries.DIMENSION, it) }
+            opResumeInfo[opId] = OpResumeInfo(api, outputs, targets, outputsPerOp, optionals, dimension)
         }
         // Defensive cleanup: opResumeInfo entries reference op IDs that only mean anything
         // within the loaded scheduler plan. If no plan (or different ops), drop them.

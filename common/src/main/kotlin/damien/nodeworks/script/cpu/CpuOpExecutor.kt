@@ -1748,9 +1748,12 @@ class CpuOpExecutor(private val cpu: CraftingCoreBlockEntity) : CraftScheduler.O
             serial = false
         )
         val resumeJob = ProcessingJob(syntheticApi, cpu, lvl, scheduler, pending, resumeOutputs, op.id)
+        // The machines are in the handler's dimension, which for a recipe from a Receiver
+        // Antenna is not the CPU's.
+        val targetLevel = info.dimension?.let { lvl.server.getLevel(it) } ?: lvl
         val getters = info.pullTargets.map { (pos, face) ->
             damien.nodeworks.script.CardHandle.StorageGetter {
-                PlatformServices.storage.getItemStorage(lvl, pos, face)
+                PlatformServices.storage.getItemStorage(targetLevel, pos, face)
             }
         }
         cpu.setCrafting(true, outputItemId.substringAfter(':').replace('_', ' '))

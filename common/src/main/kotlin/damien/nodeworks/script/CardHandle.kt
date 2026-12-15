@@ -741,7 +741,9 @@ class CardHandle private constructor(
         // Internal: target coordinates for job persistence (resume after restart)
         val cap = card.capability
         val resolvedFace = accessFace ?: (cap as? IOSideCapability)?.defaultFace ?: Direction.UP
-        table.set("_targetPos", LuaValue.valueOf(cap.adjacentPos.asLong().toDouble()))
+        // A string, the packed BlockPos doesn't fit a Lua number (a double) exactly.
+        table.set("_targetPos", LuaValue.valueOf(cap.adjacentPos.asLong().toString()))
+        table.set("_targetDim", LuaValue.valueOf(level.dimension().identifier().toString()))
         table.set("_targetFace", LuaValue.valueOf(resolvedFace.ordinal))
 
         return table
