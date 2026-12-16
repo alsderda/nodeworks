@@ -55,7 +55,7 @@ internal class OutputCollector(
     private val machines: Set<GlobalPos>,
 ) {
     /** One way to read the block (a face and slot limit), with whoever uses it. */
-    private class Reader(var getter: CardHandle.StorageGetter, val slotLimited: Boolean) {
+    private class Reader(var getter: CardHandle.StorageGetter, val slots: Set<*>?) {
         val users: MutableSet<Any> = java.util.Collections.newSetFromMap(java.util.IdentityHashMap())
     }
 
@@ -74,6 +74,9 @@ internal class OutputCollector(
     ) {
         var lastFind: Long = since
         val taken = HashMap<BufferKey.Key, Long>()
+        /** The router and start this drain had before a later job of the same recipe
+         *  merged into it, restored if that job's call is revoked. */
+        var mergedFrom: Pair<ProcessingJob, Long>? = null
     }
 
     private val readers = LinkedHashMap<Any, Reader>()
@@ -105,7 +108,7 @@ internal class OutputCollector(
         member.joinTick = now
         if (!resumed) member.resumed = false
         for ((k, getter) in newReaders) {
-            val reader = readers.getOrPut(k) { Reader(getter, (k as? Pair<*, *>)?.second != null) }
+            val reader = readers.getOrPut(k) { Reader(getter, (k as? Pair<*, *>)?.second as? Set<*>) }
             reader.getter = getter
             reader.users += member
             member.readers += k
@@ -125,9 +128,19 @@ internal class OutputCollector(
         release(member, member.readers)
     }
 
-    /** Drop the drain [job] left: its handler call was rejected after all. */
+    /** Drop the drain [job] left: its handler call was rejected after all. A drain it
+     *  only merged into goes back to the earlier job's. */
     fun revokeDrain(job: ProcessingJob) {
-        for (d in drains.filter { it.router === job }) endDrain(d)
+        for (d in drains.filter { it.router === job }) {
+            val before = d.mergedFrom
+            if (before == null) {
+                endDrain(d)
+            } else {
+                d.router = before.first
+                d.since = before.second
+                d.mergedFrom = null
+            }
+        }
     }
 
     private fun addDrain(member: Member) {
@@ -138,6 +151,7 @@ internal class OutputCollector(
             it.router.sameCpu(member.job) && it.types.keys == types.keys && it.readers == member.readers
         }
         if (same != null) {
+            same.mergedFrom = same.router to same.since
             same.router = member.job
             same.since = now
             same.lastFind = now
@@ -193,10 +207,11 @@ internal class OutputCollector(
         return members.isEmpty() && drains.isEmpty()
     }
 
-    /** Slot-limited readers first: where they overlap an unlimited one on the same face,
-     *  the job limited to those slots gets first pick of what is in them. */
+    /** Narrowest readers first, unlimited ones last: where slot limits overlap, the job
+     *  limited to fewer slots gets first pick of what is in them, and a wider one takes
+     *  from the slots only it can reach. */
     private fun readerOrder(): List<Map.Entry<Any, Reader>> =
-        readers.entries.sortedByDescending { it.value.slotLimited }
+        readers.entries.sortedBy { it.value.slots?.size ?: Int.MAX_VALUE }
 
     private fun collect(now: Long) {
         // Just after a save loads, jobs of other CPUs on this block may not have rejoined
@@ -233,17 +248,22 @@ internal class OutputCollector(
             }
         }
         if (eligible.isEmpty()) return false
-        val types = LinkedHashSet<BufferKey.Key>()
-        for (job in eligible) types += job.outputTypes().keys
+        // Per type, the jobs that declare it, in join order. Jobs that don't are owed none.
+        val byType = LinkedHashMap<BufferKey.Key, MutableList<Int>>()
+        for ((i, job) in eligible.withIndex()) {
+            for (type in job.outputTypes().keys) byType.getOrPut(type) { ArrayList() } += i
+        }
         var storage: ItemStorageHandle? = null
         var foundAny = false
-        for (type in types) {
+        for ((type, indices) in byType) {
             // A job reading this block another way is still owed this type: this reader
             // may only take guaranteed copies, the rest may be that job's.
             val greedy = !cautious && others.none { it.requiredLeft(type) > 0L }
             // Demands are read fresh for each type and reader, after what earlier readers
             // handed over this poll.
-            val demands = eligible.mapIndexed { i, job ->
+            val parts = indices.map { eligible[it] }
+            val demands = indices.map { i ->
+                val job = eligible[i]
                 OutputAllocation.Demand(modes[i], job.requiredLeft(type), if (greedy) job.optionalLeft(type) else 0L)
             }
             // Only types some job is still owed or may still take, the headroom rides on those.
@@ -256,7 +276,7 @@ internal class OutputCollector(
             val total = found.sumOf { it.count.toLong() }
             if (total <= 0L) continue
             foundAny = true
-            distribute(found, source, OutputAllocation.allocate(total, demands), eligible, demands)
+            distribute(found, source, OutputAllocation.allocate(total, demands), parts, demands)
         }
         return foundAny
     }
@@ -289,24 +309,30 @@ internal class OutputCollector(
 
         var p = 0
         var portionLeft = portions.firstOrNull()?.third ?: 0L
-        for (stack in found) {
-            var stackLeft = stack.count.toLong()
-            while (stackLeft > 0L && p < portions.size) {
-                val n = minOf(stackLeft, portionLeft)
-                val (job, kind, _) = portions[p]
-                val slice = stack.copyWithCount(n.toInt())
-                when (kind) {
-                    REQUIRED -> job.takeRequired(slice, source)
-                    OPTIONAL -> job.takeOptional(slice)
-                    else -> job.takeSurplus(slice)
-                }
-                stackLeft -= n
-                portionLeft -= n
-                if (portionLeft <= 0L) {
-                    p++
-                    portionLeft = portions.getOrNull(p)?.third ?: 0L
+        try {
+            for (stack in found) {
+                var stackLeft = stack.count.toLong()
+                while (stackLeft > 0L && p < portions.size) {
+                    val n = minOf(stackLeft, portionLeft)
+                    val (job, kind, _) = portions[p]
+                    val slice = stack.copyWithCount(n.toInt())
+                    when (kind) {
+                        REQUIRED -> job.takeRequired(slice, source)
+                        OPTIONAL -> job.takeOptional(slice)
+                        else -> job.takeSurplus(slice)
+                    }
+                    stackLeft -= n
+                    portionLeft -= n
+                    if (portionLeft <= 0L) {
+                        p++
+                        portionLeft = portions.getOrNull(p)?.third ?: 0L
+                    }
                 }
             }
+        } finally {
+            // What each job got is in its buffer now, so its resume record says so now too,
+            // not at its own next poll: a save in between would resume it waiting again.
+            for (job in parts) job.saveProgress()
         }
     }
 
@@ -327,9 +353,13 @@ internal class OutputCollector(
      *  job's grace runs. */
     private fun drain(now: Long) {
         if (drains.isEmpty()) return
+        if (OutputCollectors.inGrace(key, now)) {
+            // Held, not quiet: the quiet clock starts once the drain may look.
+            for (d in drains) d.lastFind = now
+            return
+        }
         for (d in drains.filter { now - it.lastFind >= quietTicks }) endDrain(d)
         if (drains.isEmpty() || now - lastDrainPoll < DRAIN_POLL_INTERVAL) return
-        if (OutputCollectors.inGrace(key, now)) return
         lastDrainPoll = now
         val claimed = HashSet<BufferKey.Key>()
         for (member in members) claimed += member.job.outputTypes().keys

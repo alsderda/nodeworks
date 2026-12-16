@@ -314,11 +314,13 @@ class ProcessingJob(
     internal fun sameCpu(other: ProcessingJob): Boolean = cpu === other.cpu
 
     /** Every output type the set declares, guaranteed or optional, with a template. */
-    internal fun outputTypes(): Map<BufferKey.Key, net.minecraft.world.item.ItemStack> {
+    private val declaredTypes: Map<BufferKey.Key, net.minecraft.world.item.ItemStack> by lazy {
         val out = LinkedHashMap<BufferKey.Key, net.minecraft.world.item.ItemStack>()
         for ((ingr, _) in declaredOutputs) out.putIfAbsent(ingr.bufferKey(), ingr.stack.copyWithCount(1))
-        return out
+        out
     }
+
+    internal fun outputTypes(): Map<BufferKey.Key, net.minecraft.world.item.ItemStack> = declaredTypes
 
     private fun stateFor(list: List<OutputState>, type: BufferKey.Key): OutputState? =
         list.firstOrNull { it.itemId == type.itemId && it.componentsHash == type.componentsHash }
@@ -410,14 +412,19 @@ class ProcessingJob(
             }
             return true
         }
-        // Keep the resume record on what is still owed, so a save mid-stream resumes right.
-        if (progressUnsaved && !stale && opId >= 0) {
-            cpu.opResumeInfo[opId]?.let { existing ->
-                cpu.setOpResume(opId, resumeInfo(existing.pullTargets, existing.dimension, existing.pullSlots).copy(heldHandler = existing.heldHandler))
-            }
-        }
-        progressUnsaved = false
+        saveProgress()
         return false
+    }
+
+    /** Keep the resume record on what is still owed, so a save mid-stream resumes right.
+     *  Called by a collector right after it hands this job anything. */
+    internal fun saveProgress() {
+        if (!progressUnsaved) return
+        progressUnsaved = false
+        if (finished || isStale || opId < 0) return
+        cpu.opResumeInfo[opId]?.let { existing ->
+            cpu.setOpResume(opId, resumeInfo(existing.pullTargets, existing.dimension, existing.pullSlots).copy(heldHandler = existing.heldHandler))
+        }
     }
 
     /** Put a poll for this job on the scheduler: it finishes the job once the collectors
