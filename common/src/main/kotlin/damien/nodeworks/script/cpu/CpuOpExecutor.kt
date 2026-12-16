@@ -1845,8 +1845,10 @@ class CpuOpExecutor(private val cpu: CraftingCoreBlockEntity) : CraftScheduler.O
             state.scheduler.removePendingJob(pull)
         }
         state.processingJob.invocationPulls.clear()
-        // Its polls are gone, so it stops taking outputs. A retried call joins again.
+        // Its polls are gone, so it stops taking outputs. A retried call joins again. A
+        // pull that already completed left a drain for a call that never ran, drop it.
         state.processingJob.withdraw()
+        state.processingJob.revokeDrains()
     }
 
     /** Back off and retry when neither a Lua nor a block handler is yet

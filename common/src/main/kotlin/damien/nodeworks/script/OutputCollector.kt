@@ -54,14 +54,16 @@ internal class OutputCollector(
     private val scheduler: SchedulerImpl,
     private val machines: Set<GlobalPos>,
 ) {
-    /** One way to read the machine (a face and slot limit), with whoever uses it. */
-    private class Reader(var getter: CardHandle.StorageGetter) {
+    /** One way to read the block (a face and slot limit), with whoever uses it. */
+    private class Reader(var getter: CardHandle.StorageGetter, val slotLimited: Boolean) {
         val users: MutableSet<Any> = java.util.Collections.newSetFromMap(java.util.IdentityHashMap())
     }
 
-    /** A job waiting on the machine and the readers it joined with. [resumed] marks a job
-     *  rebuilt from a save, [cautiousUntil] ends the grace after its join. */
-    private class Member(val job: ProcessingJob, val readers: MutableSet<Any>, var resumed: Boolean, var cautiousUntil: Long)
+    /** A job waiting on the block and the readers it joined with, by reader key (equal
+     *  keys from two jobs are one reader). [resumed] marks a job rebuilt from a save. */
+    private class Member(val job: ProcessingJob, var resumed: Boolean, var joinTick: Long) {
+        val readers: MutableSet<Any> = LinkedHashSet()
+    }
 
     /** Late copies one finished job may still be owed, routed through its CPU's network. */
     private class Drain(
@@ -81,19 +83,17 @@ internal class OutputCollector(
     private var driver: SchedulerImpl.PendingJob? = null
 
     /** Last tick anything came out, and the longest gap between two finds, the wait
-     *  for the first one included. Twice the gap is how long the machine must be quiet
+     *  for the first one included. Twice the gap is how long the block must be quiet
      *  before a drain ends, whatever its speed. */
     private var lastFindTick = 0L
     private var maxGapTicks = 0L
     private val quietTicks: Long get() = maxOf(MIN_QUIET_TICKS, 2L * maxGapTicks)
 
-    /** When the last job left, drains only act from then on. */
-    private var idleSince = 0L
     private var lastDrainPoll = Long.MIN_VALUE / 2
 
-    /** Add [job] (again: a job pulling from several machines, or calling `job:pull`
-     *  twice, joins each time) and take what is already waiting. */
-    fun join(job: ProcessingJob, newReaders: List<Pair<Any, CardHandle.StorageGetter>>, resumed: Boolean) {
+    /** Add [job] with [newReaders] (again: a job pulling from several blocks, or calling
+     *  `job:pull` twice, joins each time). Take what is waiting with [collectNow]. */
+    fun add(job: ProcessingJob, newReaders: List<Pair<Any, CardHandle.StorageGetter>>, resumed: Boolean) {
         val now = scheduler.currentTick
         if (members.isEmpty() && drains.isEmpty()) {
             // Starting from idle: the wait for the first output counts as the first gap.
@@ -101,17 +101,19 @@ internal class OutputCollector(
             maxGapTicks = 0L
         }
         val member = members.firstOrNull { it.job === job }
-            ?: Member(job, java.util.Collections.newSetFromMap(java.util.IdentityHashMap()), resumed, Long.MIN_VALUE).also { members += it }
-        if (resumed) member.cautiousUntil = now + RESUME_GRACE_TICKS else member.resumed = false
+            ?: Member(job, resumed, now).also { members += it }
+        member.joinTick = now
+        if (!resumed) member.resumed = false
         for ((k, getter) in newReaders) {
-            val reader = readers.getOrPut(k) { Reader(getter) }
+            val reader = readers.getOrPut(k) { Reader(getter, (k as? Pair<*, *>)?.second != null) }
             reader.getter = getter
             reader.users += member
             member.readers += k
         }
         ensureDriver()
-        collect(now)
     }
+
+    fun collectNow() = collect(scheduler.currentTick)
 
     /** Take [job] out. Only a job that [completed] normally, live and not resumed from a
      *  save, leaves a drain behind: a failed or withdrawn call may never have started the
@@ -121,7 +123,11 @@ internal class OutputCollector(
         members.remove(member)
         if (completed && !member.resumed) addDrain(member)
         release(member, member.readers)
-        if (members.isEmpty()) idleSince = scheduler.currentTick
+    }
+
+    /** Drop the drain [job] left: its handler call was rejected after all. */
+    fun revokeDrain(job: ProcessingJob) {
+        for (d in drains.filter { it.router === job }) endDrain(d)
     }
 
     private fun addDrain(member: Member) {
@@ -137,7 +143,7 @@ internal class OutputCollector(
             same.lastFind = now
             return
         }
-        val drain = Drain(member.job, types, member.readers.toSet(), now)
+        val drain = Drain(member.job, types, LinkedHashSet(member.readers), now)
         for (k in drain.readers) readers[k]?.users?.add(drain)
         drains += drain
     }
@@ -152,8 +158,8 @@ internal class OutputCollector(
 
     private fun ensureDriver() {
         if (driver != null) return
-        // Not passive and naming the machine, so while the collector still drains it the
-        // machine reads as busy and an op waiting for room there doesn't use up retries.
+        // Not passive and naming the block, so while the collector still drains it the
+        // block reads as busy and an op waiting for room there doesn't use up retries.
         val d = SchedulerImpl.PendingJob(
             pollFn = { poll() },
             label = "collect:$key",
@@ -172,67 +178,87 @@ internal class OutputCollector(
     /** One scheduler poll. True ends the driver, once no job is left and no drain runs. */
     private fun poll(): Boolean {
         val now = scheduler.currentTick
-        // A job whose CPU is gone, or that finished without leaving (it always leaves,
-        // this is the backstop), takes nothing more.
-        for (member in members.filter { it.job.allocationMode() == null }) {
+        // Backstop: a job whose CPU is gone, that finished, or that has no poll left (an
+        // exception between joining and registering its poll) takes nothing more. Every
+        // normal exit leaves on its own. Not in the tick it joined, before its poll exists.
+        for (member in members.filter {
+            it.job.allocationMode() == null || (it.joinTick < now && !it.job.hasLivePoll)
+        }) {
             members.remove(member)
             release(member, member.readers)
-            if (members.isEmpty()) idleSince = now
         }
         expireDrains(now)
-        if (members.isNotEmpty()) {
-            collect(now)
-            return false
-        }
-        if (drains.isEmpty()) return true
+        if (members.isNotEmpty()) collect(now)
         drain(now)
         return members.isEmpty() && drains.isEmpty()
     }
+
+    /** Slot-limited readers first: where they overlap an unlimited one on the same face,
+     *  the job limited to those slots gets first pick of what is in them. */
+    private fun readerOrder(): List<Map.Entry<Any, Reader>> =
+        readers.entries.sortedByDescending { it.value.slotLimited }
 
     private fun collect(now: Long) {
         // Just after a save loads, jobs of other CPUs on this block may not have rejoined
         // yet and their copies are in it too. Until the grace ends only guaranteed copies
         // leave: no optional ones (a bonus copy of the main output is the same item) and
         // no headroom.
-        val cautious = members.any { it.cautiousUntil > now }
-        val headroom = if (cautious) 0L else SURPLUS_HEADROOM
+        val cautious = OutputCollectors.inGrace(key, now)
         var foundAny = false
-        for ((readerKey, reader) in readers) {
-            val eligible = ArrayList<ProcessingJob>()
-            val modes = ArrayList<OutputAllocation.Mode>()
-            for (member in members) {
-                if (readerKey !in member.readers) continue
-                val mode = member.job.allocationMode() ?: continue
-                eligible += member.job
-                modes += mode
-            }
-            if (eligible.isEmpty()) continue
-            val types = LinkedHashSet<BufferKey.Key>()
-            for (job in eligible) types += job.outputTypes().keys
-            var storage: ItemStorageHandle? = null
-            for (type in types) {
-                // Demands are read fresh for each type and reader, after what earlier
-                // readers handed over this poll.
-                val demands = eligible.mapIndexed { i, job ->
-                    OutputAllocation.Demand(modes[i], job.requiredLeft(type), if (cautious) 0L else job.optionalLeft(type))
-                }
-                // Only types some job is still owed or may still take, the headroom rides on those.
-                if (demands.none { it.required > 0L || (it.mode == OutputAllocation.Mode.LIVE && it.optional > 0L) }) continue
-                val want = OutputAllocation.want(demands, headroom)
-                if (want <= 0L) continue
-                val source = storage ?: reader.getter.getStorage() ?: break
-                storage = source
-                val found = extract(source, type, want)
-                val total = found.sumOf { it.count.toLong() }
-                if (total <= 0L) continue
-                foundAny = true
-                distribute(found, source, OutputAllocation.allocate(total, demands), eligible, demands)
+        for ((readerKey, reader) in readerOrder()) {
+            try {
+                if (collectFrom(readerKey, reader, cautious)) foundAny = true
+            } catch (e: Exception) {
+                logger.warn("collector {}: collecting outputs failed", key, e)
             }
         }
         if (foundAny) {
             maxGapTicks = maxOf(maxGapTicks, now - lastFindTick)
             lastFindTick = now
         }
+    }
+
+    /** Take what the jobs reading through [reader] are owed. True when anything came out. */
+    private fun collectFrom(readerKey: Any, reader: Reader, cautious: Boolean): Boolean {
+        val eligible = ArrayList<ProcessingJob>()
+        val modes = ArrayList<OutputAllocation.Mode>()
+        val others = ArrayList<ProcessingJob>()
+        for (member in members) {
+            val mode = member.job.allocationMode() ?: continue
+            if (readerKey in member.readers) {
+                eligible += member.job
+                modes += mode
+            } else {
+                others += member.job
+            }
+        }
+        if (eligible.isEmpty()) return false
+        val types = LinkedHashSet<BufferKey.Key>()
+        for (job in eligible) types += job.outputTypes().keys
+        var storage: ItemStorageHandle? = null
+        var foundAny = false
+        for (type in types) {
+            // A job reading this block another way is still owed this type: this reader
+            // may only take guaranteed copies, the rest may be that job's.
+            val greedy = !cautious && others.none { it.requiredLeft(type) > 0L }
+            // Demands are read fresh for each type and reader, after what earlier readers
+            // handed over this poll.
+            val demands = eligible.mapIndexed { i, job ->
+                OutputAllocation.Demand(modes[i], job.requiredLeft(type), if (greedy) job.optionalLeft(type) else 0L)
+            }
+            // Only types some job is still owed or may still take, the headroom rides on those.
+            if (demands.none { it.required > 0L || (it.mode == OutputAllocation.Mode.LIVE && it.optional > 0L) }) continue
+            val want = OutputAllocation.want(demands, if (greedy) SURPLUS_HEADROOM else 0L)
+            if (want <= 0L) continue
+            val source = storage ?: reader.getter.getStorage() ?: return foundAny
+            storage = source
+            val found = extract(source, type, want)
+            val total = found.sumOf { it.count.toLong() }
+            if (total <= 0L) continue
+            foundAny = true
+            distribute(found, source, OutputAllocation.allocate(total, demands), eligible, demands)
+        }
+        return foundAny
     }
 
     private fun extract(storage: ItemStorageHandle, type: BufferKey.Key, want: Long): List<ItemStack> =
@@ -284,17 +310,9 @@ internal class OutputCollector(
         }
     }
 
-    /** Drop drains past their lifetime or whose CPU is gone. Their clocks run while jobs
-     *  wait too, those jobs take the machine's outputs in the meantime. */
+    /** Drop drains past their lifetime or whose CPU is gone. */
     private fun expireDrains(now: Long) {
-        val it = drains.iterator()
-        while (it.hasNext()) {
-            val d = it.next()
-            if (now - d.since >= DRAIN_MAX_TICKS || d.router.cpuRemoved) {
-                it.remove()
-                release(d, d.readers)
-            }
-        }
+        for (d in drains.filter { now - it.since >= DRAIN_MAX_TICKS || it.router.cpuRemoved }) endDrain(d)
     }
 
     private fun endDrain(d: Drain) {
@@ -302,22 +320,34 @@ internal class OutputCollector(
         release(d, d.readers)
     }
 
-    /** With no job waiting: move late copies of each drain's output types into its
-     *  network until the machine has been quiet for its own pace. Nothing leaves the
-     *  machine before storage has shown room for it, and a full network ends that drain
-     *  with the tail still in the machine. */
+    /** Move late copies of each drain's output types into its job's network, until the
+     *  block has been quiet for its own pace. Types a waiting job declares are left to
+     *  that job. Nothing leaves before storage has shown room for it, and a full network
+     *  ends that drain with the tail still in the block. Nothing at all while a resumed
+     *  job's grace runs. */
     private fun drain(now: Long) {
-        for (d in drains.filter { now - maxOf(it.lastFind, idleSince) >= quietTicks }) endDrain(d)
+        if (drains.isEmpty()) return
+        for (d in drains.filter { now - it.lastFind >= quietTicks }) endDrain(d)
         if (drains.isEmpty() || now - lastDrainPoll < DRAIN_POLL_INTERVAL) return
+        if (OutputCollectors.inGrace(key, now)) return
         lastDrainPoll = now
+        val claimed = HashSet<BufferKey.Key>()
+        for (member in members) claimed += member.job.outputTypes().keys
         for (d in drains.toList()) {
-            if (!drainOnce(d, now)) endDrain(d)
+            val keep = try {
+                drainOnce(d, now, claimed)
+            } catch (e: Exception) {
+                logger.warn("collector {}: drain failed", key, e)
+                false
+            }
+            if (!keep) endDrain(d)
         }
     }
 
     /** One look for [d]. False ends it. */
-    private fun drainOnce(d: Drain, now: Long): Boolean {
+    private fun drainOnce(d: Drain, now: Long, claimed: Set<BufferKey.Key>): Boolean {
         for (type in d.types.keys) {
+            if (type in claimed) continue
             val filter = filterFor(type)
             for (readerKey in d.readers) {
                 val budget = DRAIN_MAX_PER_TYPE - (d.taken[type] ?: 0L)
@@ -331,23 +361,26 @@ internal class OutputCollector(
                 val stacks = try {
                     PlatformServices.storage.extractStacksByPredicate(storage, filter, room)
                 } catch (_: Exception) { emptyList() }
+                var refused = false
                 for (stack in stacks) {
                     if (stack.isEmpty) continue
                     d.lastFind = now
                     d.taken.merge(type, stack.count.toLong(), Long::plus)
-                    val left = stack.count - d.router.insertIntoNetwork(stack)
-                    if (left > 0) {
-                        // The room seen a moment ago is gone. Back into the machine, and only a
-                        // machine that refuses its own output leaves the rest in the buffer,
-                        // which the idle CPU drains once storage has room again.
-                        val back = stack.copyWithCount(left)
-                        val returned = try {
-                            PlatformServices.storage.insertItemStack(storage, back)
-                        } catch (_: Exception) { 0 }
-                        if (returned < left) d.router.forceIntoBuffer(back.copyWithCount(left - returned))
-                        return false
-                    }
+                    // Once storage refuses one stack (the room seen a moment ago is gone),
+                    // every stack after it goes back too.
+                    val left = if (refused) stack.count else stack.count - d.router.insertIntoNetwork(stack)
+                    if (left <= 0) continue
+                    refused = true
+                    // Back into the block, and only a block that refuses its own output
+                    // leaves the rest in the buffer, which the idle CPU drains once storage
+                    // has room again.
+                    val back = stack.copyWithCount(left)
+                    val returned = try {
+                        PlatformServices.storage.insertItemStack(storage, back)
+                    } catch (_: Exception) { 0 }
+                    if (returned < left) d.router.forceIntoBuffer(back.copyWithCount(left - returned))
                 }
+                if (refused) return false
             }
         }
         return true
@@ -368,17 +401,29 @@ internal class OutputCollector(
     }
 }
 
-/** The collectors of every machine some job waits on, see [OutputCollector]. */
+/** The collectors of every output block some job waits on, see [OutputCollector]. */
 internal object OutputCollectors {
     private val byMachine = HashMap<Any, OutputCollector>()
 
-    /** One reader for [job]: [machine] identifies what it reads, null for a reader whose
-     *  machine is unknown (it then gets a collector of its own). [source] tells two
-     *  readers of one machine apart, its face and slot limit. */
+    /** Per block, until when only guaranteed copies may leave it after a job rebuilt from
+     *  a save joined. Kept apart from the collectors so it outlives one that retires, and
+     *  expired lazily: an idle block costs nothing. */
+    private val graceUntil = HashMap<Any, Long>()
+
+    /** One reader for [job]: [machine] identifies the block it reads, null for a reader
+     *  whose block is unknown (it then gets a collector of its own). [source] tells two
+     *  readers of one block apart, its face and slot limit. */
     data class Reader(val machine: GlobalPos?, val source: Any, val getter: CardHandle.StorageGetter)
 
-    /** Join [job] to the collector of each machine its [readers] read. Returns them. */
-    fun join(job: ProcessingJob, scheduler: SchedulerImpl, readers: List<Reader>, resumed: Boolean): List<OutputCollector> {
+    /** Join [job] to the collector of each block its [readers] read, telling [onJoined]
+     *  each one before anything is collected, then take what is already waiting. */
+    fun join(
+        job: ProcessingJob,
+        scheduler: SchedulerImpl,
+        readers: List<Reader>,
+        resumed: Boolean,
+        onJoined: (OutputCollector) -> Unit,
+    ) {
         val byKey = LinkedHashMap<Any, MutableList<Pair<Any, CardHandle.StorageGetter>>>()
         val machineOf = HashMap<Any, GlobalPos?>()
         for (r in readers) {
@@ -386,13 +431,27 @@ internal object OutputCollectors {
             machineOf[key] = r.machine
             byKey.getOrPut(key) { ArrayList() } += r.source to r.getter
         }
-        return byKey.map { (key, list) ->
+        val now = scheduler.currentTick
+        if (resumed) {
+            graceUntil.entries.removeIf { it.value <= now }
+            for (key in byKey.keys) graceUntil.merge(key, now + RESUME_GRACE_TICKS, ::maxOf)
+        }
+        val joined = byKey.map { (key, list) ->
             val collector = byMachine.getOrPut(key) {
                 OutputCollector(key, scheduler, setOfNotNull(machineOf[key]))
             }
-            collector.join(job, list, resumed)
+            collector.add(job, list, resumed)
+            onJoined(collector)
             collector
         }
+        for (c in joined) c.collectNow()
+    }
+
+    fun inGrace(key: Any, now: Long): Boolean {
+        val until = graceUntil[key] ?: return false
+        if (until > now) return true
+        graceUntil.remove(key)
+        return false
     }
 
     fun remove(key: Any, collector: OutputCollector) {
@@ -400,5 +459,8 @@ internal object OutputCollectors {
     }
 
     /** Forget every collector, with the scheduler their drivers ran on. */
-    fun clear() = byMachine.clear()
+    fun clear() {
+        byMachine.clear()
+        graceUntil.clear()
+    }
 }

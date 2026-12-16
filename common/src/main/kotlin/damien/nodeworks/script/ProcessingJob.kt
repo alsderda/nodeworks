@@ -99,8 +99,15 @@ class ProcessingJob(
     /** Slot limit of each pull target, see [CraftingCoreBlockEntity.OpResumeInfo.pullSlots]. */
     private var pullSlots: List<Set<Int>?> = emptyList()
 
-    /** The collectors this job has joined, one per machine it pulls from. */
+    /** The collectors this job has joined, one per output block it pulls from. */
     private val collectors: MutableList<OutputCollector> = mutableListOf()
+
+    /** Collectors that took a drain from this job when it completed, see [revokeDrains]. */
+    private val drainedAt: MutableList<OutputCollector> = mutableListOf()
+
+    /** Polls of this job still on the scheduler. A collector drops a job with none left. */
+    private var livePolls = 0
+    internal val hasLivePoll: Boolean get() = livePolls > 0
 
     /** Set once every guaranteed output is in and the completion has run. */
     private var finished = false
@@ -272,7 +279,7 @@ class ProcessingJob(
                 )
             }
         }
-        for (c in OutputCollectors.join(this, scheduler, readers, resumed)) {
+        OutputCollectors.join(this, scheduler, readers, resumed) { c ->
             if (collectors.none { it === c }) collectors += c
         }
     }
@@ -281,7 +288,15 @@ class ProcessingJob(
      *  job that [completed] lets its collectors drain the late copies it leaves behind. */
     fun withdraw(completed: Boolean = false) {
         for (c in collectors) c.leave(this, completed)
+        if (completed) drainedAt += collectors
         collectors.clear()
+    }
+
+    /** Drop the drains this job left on completing: its handler call was rejected after
+     *  `job:pull` already found every output, so it never really ran. */
+    fun revokeDrains() {
+        for (c in drainedAt) c.revokeDrain(this)
+        drainedAt.clear()
     }
 
     /** How this job takes its share right now, null once it takes nothing more: done,
@@ -414,6 +429,7 @@ class ProcessingJob(
             pollFn = { pollOnce() },
             timeoutAt = scheduler.currentTick + timeoutTicks,
             onComplete = { success ->
+                livePolls--
                 // Timed out or failed: stop taking outputs, the collectors move on.
                 if (!success) withdraw()
                 pendingResult.complete(success)
@@ -423,6 +439,7 @@ class ProcessingJob(
         )
         scheduler.addPendingJob(pending)
         pulls.add(pending)
+        livePolls++
         return pending
     }
 
