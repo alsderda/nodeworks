@@ -133,8 +133,10 @@ class ProcessingJob(
      *  quiet before the job treats it as finished, whatever its speed. */
     private var maxGapTicks: Long = 0L
 
-    /** Last tick a borrow-back was attempted, so a failed one isn't retried every tick. */
-    private var lastBorrowTick: Long = Long.MIN_VALUE
+    /** Last tick a borrow-back was attempted, so a failed one isn't retried every tick.
+     *  Starts at half of Long.MIN_VALUE: `now - Long.MIN_VALUE` overflows to a negative
+     *  number, which made the first borrow-back wait forever. */
+    private var lastBorrowTick: Long = Long.MIN_VALUE / 2
 
     private val quietTicks: Long get() = maxOf(MIN_QUIET_TICKS, 2L * maxGapTicks)
 
@@ -479,7 +481,8 @@ class ProcessingJob(
         val quiet = quietTicks
         val born = scheduler.currentTick
         var lastFind = born
-        var lastPoll = Long.MIN_VALUE
+        // Half of Long.MIN_VALUE so `now - lastPoll` can't overflow on the first poll.
+        var lastPoll = Long.MIN_VALUE / 2
         val taken = HashMap<String, Long>()
         lateinit var self: SchedulerImpl.PendingJob
         self = SchedulerImpl.PendingJob(
