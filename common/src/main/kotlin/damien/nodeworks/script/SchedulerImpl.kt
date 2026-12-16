@@ -124,8 +124,6 @@ class SchedulerImpl(
         pendingJobs.add(job)
     }
 
-    /** True while [job] itself (by identity) is still waiting on this scheduler. */
-    fun isPending(job: PendingJob): Boolean = pendingJobs.any { it === job }
 
     /** True while any active (non-passive) pending job waits on one of [machines], so a
      *  machine with no room is busy with work that will leave it, not stuck. */

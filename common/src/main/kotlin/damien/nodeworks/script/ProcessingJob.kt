@@ -102,11 +102,6 @@ class ProcessingJob(
     /** The collectors this job has joined, one per machine it pulls from. */
     private val collectors: MutableList<OutputCollector> = mutableListOf()
 
-    /** Tick of the latest join, so a collector doesn't drop the job for having no poll
-     *  in the tick it joined, before the poll is registered. */
-    internal var joinedTick: Long = Long.MIN_VALUE / 2
-        private set
-
     /** Set once every guaranteed output is in and the completion has run. */
     private var finished = false
 
@@ -192,7 +187,7 @@ class ProcessingJob(
                 val pollGetters = if (known) targetGetters(level, pullTargets, pullDimension, pullSlots) else getters
 
                 // Join the machines' collectors, which hand over what is already waiting.
-                joinCollectors(pollGetters, if (known) pullTargets else emptyList(), pullDimension, pullSlots)
+                joinCollectors(pollGetters, if (known) pullTargets else emptyList(), pullDimension, pullSlots, resumed = false)
                 if (pollOnce()) {
                     pendingResult.complete(true)
                     return LuaValue.TRUE
@@ -254,13 +249,15 @@ class ProcessingJob(
     // Collector side: what the machines' collectors ask of this job
     // =====================================================================
 
-    /** Join the collector of each machine [getters] read. [targets] are what they read, by
-     *  index, empty when unknown: such a reader gets a collector of its own. */
+    /** Join the collector of each block [getters] read outputs from. [targets] are what
+     *  they read, by index, empty when unknown: such a reader gets a collector of its own.
+     *  [resumed] marks a job rebuilt from a save. */
     private fun joinCollectors(
         getters: List<CardHandle.StorageGetter>,
         targets: List<Pair<net.minecraft.core.BlockPos, net.minecraft.core.Direction>>,
         dimension: net.minecraft.resources.ResourceKey<net.minecraft.world.level.Level>?,
         slots: List<Set<Int>?>,
+        resumed: Boolean,
     ) {
         val dim = dimension ?: level.dimension()
         val readers = getters.mapIndexed { i, getter ->
@@ -275,15 +272,15 @@ class ProcessingJob(
                 )
             }
         }
-        joinedTick = scheduler.currentTick
-        for (c in OutputCollectors.join(this, scheduler, readers)) {
+        for (c in OutputCollectors.join(this, scheduler, readers, resumed)) {
             if (collectors.none { it === c }) collectors += c
         }
     }
 
-    /** Leave every collector. A later `job:pull` on the same job joins again. */
-    fun withdraw() {
-        for (c in collectors) c.leave(this)
+    /** Leave every collector. A later `job:pull` on the same job joins again. Only a
+     *  job that [completed] lets its collectors drain the late copies it leaves behind. */
+    fun withdraw(completed: Boolean = false) {
+        for (c in collectors) c.leave(this, completed)
         collectors.clear()
     }
 
@@ -297,6 +294,9 @@ class ProcessingJob(
     }
 
     internal val cpuRemoved: Boolean get() = cpu.isRemoved
+
+    /** True when [other] runs on the same CPU, so their late copies go to one network. */
+    internal fun sameCpu(other: ProcessingJob): Boolean = cpu === other.cpu
 
     /** Every output type the set declares, guaranteed or optional, with a template. */
     internal fun outputTypes(): Map<BufferKey.Key, net.minecraft.world.item.ItemStack> {
@@ -352,9 +352,6 @@ class ProcessingJob(
     /** Copies past what every job is owed, routed through this job's network. */
     internal fun takeSurplus(stack: net.minecraft.world.item.ItemStack) = routeOptional(stack)
 
-    /** True while one of this job's polls is still on the scheduler. */
-    internal fun hasLivePull(): Boolean = pulls.any { scheduler.isPending(it) }
-
     internal fun insertIntoNetwork(stack: net.minecraft.world.item.ItemStack): Int =
         NetworkStorageHelper.insertItemStack(level, network(), stack, null)
 
@@ -388,7 +385,8 @@ class ProcessingJob(
         val stale = isStale
         if (remaining.isEmpty()) {
             finished = true
-            withdraw()
+            // A stale job's craft is gone, its tail is not waited on.
+            withdraw(completed = !stale)
             // A stale job's op id may belong to a newer plan by now (ids restart each
             // plan), so its records are not this job's to clear.
             if (!stale) {
@@ -516,7 +514,8 @@ class ProcessingJob(
     ) {
         pullDimension = dimension
         pullSlots = emptyList()
-        joinCollectors(getters, readTargets, dimension, readSlots)
+        // No targets to persist means the resume path: the record is on disk already.
+        joinCollectors(getters, readTargets, dimension, readSlots, resumed = pullTargets.isEmpty())
         if (pollOnce()) {
             pendingResult.complete(true)
             return

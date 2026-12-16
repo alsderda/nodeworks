@@ -110,9 +110,9 @@ main output, every copy counts toward the guaranteed count first and the rest go
 to storage. The CPU never plans a craft for an optional output, so every set
 keeps at least one guaranteed output. The editor won't mark the last one.
 
-Crafts that share a machine, from one CPU or several, never take each other's
-outputs. Whatever comes out of the machine is shared between them, oldest craft
-first, and anything none of them needs goes to network storage.
+Crafts whose outputs come out of the same block, from one CPU or several, never
+take each other's outputs. Whatever comes out of that block is shared between them,
+oldest craft first, and anything none of them needs goes to network storage.
 
 JEI's (+) marks chance outputs for you when the mod's recipe records a
 chance per output. Mods that don't record one need the mark set by hand.
