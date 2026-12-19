@@ -136,6 +136,16 @@ object Ae2Storage {
     /** Weak keys, so the copy of a grid that is gone is dropped with it. */
     private val aged = java.util.WeakHashMap<MEStorage, Aged>()
 
+    /** Drops copies past the largest age any reader asked for, even when nothing reads or
+     *  writes the grid any more. */
+    fun tickAgedCopies() {
+        if (aged.isEmpty()) return
+        val now = PlatformServices.modState.tickCount
+        aged.values.removeIf { now - it.tick !in 0..it.maxAge }
+    }
+
+    fun clearAgedCopies() = aged.clear()
+
     /** Counts answered from a copy made on an earlier tick, see StorageService.agedAnswers. */
     var agedAnswers: Long = 0L
         private set

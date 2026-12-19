@@ -141,6 +141,16 @@ class CompositeStorageService(private val base: NeoForgeStorageService) : Storag
         return if (a != null) Ae2Storage.countStacksByPredicate(a, filter) else base.countStacksByPredicate(storage, filter)
     }
 
+    override fun tickAgedCopies() {
+        base.tickAgedCopies()
+        if (Ae2Compat.isLoaded) Ae2Storage.tickAgedCopies()
+    }
+
+    override fun clearAgedCopies() {
+        base.clearAgedCopies()
+        if (Ae2Compat.isLoaded) Ae2Storage.clearAgedCopies()
+    }
+
     // AE2 may be absent: touching Ae2Storage then fails to load its AE2 classes.
     override val agedAnswers: Long get() = (if (Ae2Compat.isLoaded) Ae2Storage.agedAnswers else 0L) + base.agedAnswers
 

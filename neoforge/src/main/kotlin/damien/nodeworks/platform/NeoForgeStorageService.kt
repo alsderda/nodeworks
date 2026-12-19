@@ -67,31 +67,46 @@ class NeoForgeStorageService : StorageService {
         return total
     }
 
+    /** Drops copies nobody asked for within their own age, so storages that left the
+     *  network or stopped being read don't stay in memory. Once per tick. */
+    private fun sweepAgedCopies(now: Long) {
+        if (agedSweepTick == now) return
+        agedSweepTick = now
+        if (agedCopies.isNotEmpty()) agedCopies.values.removeIf { now - it.tick !in 0..it.maxAge }
+    }
+
+    override fun tickAgedCopies() = sweepAgedCopies(PlatformServices.modState.tickCount)
+
+    override fun clearAgedCopies() {
+        agedCopies.clear()
+        agedSweepTick = Long.MIN_VALUE
+    }
+
     private fun agedCopy(handle: NeoForgeItemStorageHandle, key: AgedKey, maxAge: Long): AgedCopy {
         val now = PlatformServices.modState.tickCount
-        if (agedSweepTick != now) {
-            agedSweepTick = now
-            // A copy nobody asked for within its own age is dropped, so storages that
-            // left the network or stopped being read don't stay in memory.
-            agedCopies.values.removeIf { now - it.tick !in 0..it.maxAge }
-        }
+        sweepAgedCopies(now)
         agedCopies[key]?.let { copy ->
             val sameBlock = copy.blockEntity == null || copy.blockEntity.get() === handle.blockEntity
             if (sameBlock && now - copy.tick in 0..maxAge) {
                 if (maxAge > copy.maxAge) copy.maxAge = maxAge
-                if (copy.tick != now) agedAnswerCount++
+                // Every reuse counts as aged, also one made earlier this tick: Nodeworks'
+                // own moves since then (another stocker filling the same chest) aren't in it.
+                agedAnswerCount++
                 return copy
             }
         }
-        val byItem = HashMap<net.minecraft.world.item.Item, MutableList<Pair<ItemStack, Long>>>()
+        // Variants grouped by item and components through a hash map, so a storage with
+        // thousands of variants of one item isn't compared pair by pair.
+        val totals = LinkedHashMap<ItemResource, Long>()
         val handler = handle.handler
         for (slot in 0 until handler.slots) {
             val stack = handler.getStackInSlot(slot)
             if (stack.isEmpty) continue
-            val variants = byItem.getOrPut(stack.item) { ArrayList(1) }
-            val i = variants.indexOfFirst { ItemStack.isSameItemSameComponents(it.first, stack) }
-            if (i >= 0) variants[i] = variants[i].first to variants[i].second + stack.count
-            else variants.add(stack.copyWithCount(1) to stack.count.toLong())
+            totals.merge(ItemResource.of(stack), stack.count.toLong(), Long::plus)
+        }
+        val byItem = HashMap<net.minecraft.world.item.Item, MutableList<Pair<ItemStack, Long>>>()
+        for ((resource, count) in totals) {
+            byItem.getOrPut(resource.item) { ArrayList(1) }.add(resource.toStack(1) to count)
         }
         val copy = AgedCopy(byItem, now, handle.blockEntity?.let { java.lang.ref.WeakReference(it) }, maxAge)
         agedCopies[key] = copy

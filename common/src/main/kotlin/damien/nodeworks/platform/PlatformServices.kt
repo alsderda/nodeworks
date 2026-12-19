@@ -332,6 +332,12 @@ interface StorageService {
      *  count to know whether the count was live. A backend without copies stays at 0. */
     val agedAnswers: Long get() = 0L
 
+    /** Once per server tick: drop shared stock copies nobody read within their age. */
+    fun tickAgedCopies() {}
+
+    /** Drop every shared stock copy (server stopping). */
+    fun clearAgedCopies() {}
+
     /** Each component variant of [item] the storage holds, with its count. Like
      *  [findAllItemInfo] for one id, but a backend indexed by item (AE2) visits only
      *  that item's entries, and no display names are built. */

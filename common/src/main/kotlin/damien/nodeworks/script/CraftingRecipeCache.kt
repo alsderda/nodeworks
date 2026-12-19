@@ -30,7 +30,8 @@ import java.lang.ref.WeakReference
  * together expire together, so at most [REFRESHES_PER_TICK] of those that still match
  * are looked up again per tick, the rest stay in use until a later tick. One that
  * missed its turn is owed one, and while any are owed only they are refreshed, so a
- * match always looked up after others still gets its turn.
+ * match always looked up after others still gets its turn. A turn owed for longer than
+ * [OWED_TTL_TICKS] drops its match, so the grid's next lookup is a full one.
  */
 object CraftingRecipeCache {
 
@@ -92,11 +93,23 @@ object CraftingRecipeCache {
                     if (refreshTick != now) {
                         refreshTick = now
                         refreshesLeft = REFRESHES_PER_TICK
-                        // Owed turns lapse when their grid stops being looked up.
-                        owed.entries.removeIf { (k, t) -> now - t !in 0 until OWED_TTL_TICKS || !entries.containsKey(k) }
+                        // A turn owed too long gives up its remembered match instead, so
+                        // its grid gets a full lookup whenever it is next asked for, and a
+                        // grid that is no longer asked for stops holding the others up.
+                        val lapse = owed.entries.iterator()
+                        while (lapse.hasNext()) {
+                            val (k, t) = lapse.next()
+                            if (now - t in 0 until OWED_TTL_TICKS && entries.containsKey(k)) continue
+                            entries.remove(k)
+                            lapse.remove()
+                        }
                     }
-                    // Others are owed a refresh first, use the remembered recipe for now.
-                    if (owed.isNotEmpty() && key !in owed) return holder
+                    // Others are owed a refresh first: queue up and use the remembered
+                    // recipe for now.
+                    if (owed.isNotEmpty() && key !in owed) {
+                        owed.putIfAbsent(key, now)
+                        return holder
+                    }
                     if (refreshesLeft <= 0) {
                         owed.putIfAbsent(key, now)
                         return holder
