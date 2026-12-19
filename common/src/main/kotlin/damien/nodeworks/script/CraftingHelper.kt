@@ -124,6 +124,17 @@ object CraftingHelper {
         }
     }
 
+    /** After a [craft] that failed with [ALL_CPUS_BUSY]: the CPUs that could fit it but
+     *  were busy. Empty otherwise. */
+    var lastBusyFittingCpus: List<BlockPos> = emptyList()
+        private set
+
+    /** Whether any CPU at [positions] is formed and idle. Cheap, builds no craft tree. */
+    fun anyIdle(level: ServerLevel, positions: List<BlockPos>): Boolean = positions.any { pos ->
+        val cpu = level.getBlockEntity(pos) as? CraftingCoreBlockEntity
+        cpu != null && cpu.isFormed && cpu.scheduler.isIdle
+    }
+
     /** Last-craft error reason, player-facing. */
     var lastFailReason: String? = null
         private set
@@ -193,6 +204,7 @@ object CraftingHelper {
         requesterPos: BlockPos? = null,
     ): CraftResult? {
         lastFailReason = null
+        lastBusyFittingCpus = emptyList()
         currentPendingJob = null
         currentPlan = null
 
@@ -316,7 +328,7 @@ object CraftingHelper {
         val ordered = cpuSnaps.sortedByDescending { it.bufferCapacity }
 
         var bestInfeasibleReason: String? = null
-        var feasibleButBusy = false
+        val busyFitting = ArrayList<BlockPos>()
         // The tree is the same for every CPU, walk it once and compare per CPU.
         val analysis = CpuFeasibility.analyze(tree)
 
@@ -333,8 +345,10 @@ object CraftingHelper {
             // Live check against the scheduler, snapshot's isBusy may be stale for
             // crafts submitted between snapshot build and this check.
             if (cpu.scheduler.isIdle) return cpu
-            feasibleButBusy = true
+            busyFitting.add(cpu.blockPos)
         }
+        val feasibleButBusy = busyFitting.isNotEmpty()
+        if (feasibleButBusy) lastBusyFittingCpus = busyFitting
 
         lastFailReason = when {
             feasibleButBusy -> ALL_CPUS_BUSY

@@ -11,7 +11,6 @@ import net.minecraft.world.item.crafting.RecipeHolder
 import net.minecraft.world.item.crafting.RecipeType
 import net.minecraft.world.level.Level
 import java.lang.ref.WeakReference
-import java.util.Optional
 
 /**
  * Remembers which crafting recipe a 3x3 grid matches, for craft planning.
@@ -22,10 +21,23 @@ import java.util.Optional
  * changes when recipes or tags reload. The cache keys on the grid's items, counts and
  * components plus the dimension, and empties itself when the server's recipe manager is
  * replaced (a datapack reload builds a new one), when tags reload and when the server stops.
+ *
+ * A recipe's `matches` may also look at the world (saved map data, a mod's progression
+ * gate), so a remembered match is checked again with that one recipe before it is used,
+ * which costs one recipe test instead of thousands, and a remembered miss only lasts
+ * [MISS_TTL_TICKS].
  */
 object CraftingRecipeCache {
 
     private const val MAX_ENTRIES = 4096
+
+    /** How long "no recipe matches this grid" is trusted, 5 s at 20 tps. Long enough to
+     *  cover every lookup of one plan, short enough that a recipe a world change unlocks
+     *  is picked up soon. */
+    private const val MISS_TTL_TICKS = 100L
+
+    /** A lookup result: the recipe, or null for a miss, remembered at game tick [at]. */
+    private class Entry(val holder: RecipeHolder<CraftingRecipe>?, val at: Long)
 
     private data class Slot(val item: Item, val count: Int, val patch: DataComponentPatch)
     private data class Key(val dimension: ResourceKey<Level>, val slots: List<Slot?>)
@@ -33,8 +45,8 @@ object CraftingRecipeCache {
     /** The recipe manager the entries came from. A different instance means a reload. */
     private var owner: WeakReference<Any>? = null
 
-    private val entries = object : LinkedHashMap<Key, Optional<RecipeHolder<CraftingRecipe>>>(256, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Key, Optional<RecipeHolder<CraftingRecipe>>>?): Boolean =
+    private val entries = object : LinkedHashMap<Key, Entry>(256, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Key, Entry>?): Boolean =
             size > MAX_ENTRIES
     }
 
@@ -47,10 +59,20 @@ object CraftingRecipeCache {
             owner = WeakReference(rm)
         }
         val key = Key(level.dimension(), grid.map { if (it.isEmpty) null else Slot(it.item, it.count, it.componentsPatch) })
-        entries[key]?.let { return it.orElse(null) }
-        val found = rm.getRecipeFor(RecipeType.CRAFTING, CraftingInput.of(3, 3, grid), level)
-        entries[key] = found
-        return found.orElse(null)
+        val now = level.gameTime
+        val input = CraftingInput.of(3, 3, grid)
+        val cached = entries[key]
+        if (cached != null) {
+            val holder = cached.holder
+            if (holder != null) {
+                if (holder.value().matches(input, level)) return holder
+            } else if (now - cached.at in 0 until MISS_TTL_TICKS) {
+                return null
+            }
+        }
+        val found = rm.getRecipeFor(RecipeType.CRAFTING, input, level).orElse(null)
+        entries[key] = Entry(found, now)
+        return found
     }
 
     /** Forget every entry. Called when tags reload and when the server stops. */

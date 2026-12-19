@@ -176,12 +176,14 @@ ticks do nothing until the stock drops below the watermark again.
 ### When a craft can't start
 
 Planning a craft walks the whole recipe tree, so a stocker that can't craft
-doesn't keep paying for it. While every Crafting CPU is busy it skips planning.
-After a plan fails (an ingredient is missing somewhere down the chain, no CPU
-is big enough), it waits before planning again: one interval after the first
-failure, then twice as long after each failure in a row, up to 30 seconds. The
-first craft that goes through resets the wait. Pulling from sources still runs
-every interval.
+doesn't keep paying for it. While every Crafting CPU is busy, or every CPU big
+enough for the craft, it waits for one of them to free up before planning
+again. After a plan fails for another reason (an ingredient is missing
+somewhere down the chain, no CPU is big enough), or a craft fails while
+running, it waits before planning again: one interval after the first failure,
+then twice as long after each failure in a row, up to 30 seconds. The first
+craft that finishes resets the wait, and so do `:every` and `:start`. Pulling
+from sources still runs every interval.
 
 Missing ingredients and busy CPUs are silent by default, since a stocker
 expects them. Add `:verbose()` to see them in the terminal log.

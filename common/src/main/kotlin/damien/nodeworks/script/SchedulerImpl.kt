@@ -58,7 +58,32 @@ class SchedulerImpl(
     var currentTick: Long = 0
         private set
 
+    /** When a repeating [task] that ran on [tickCount] runs next. A task with a first-run
+     *  tick keeps its phase: if the per-tick budget deferred it, it still runs on its own
+     *  ticks afterwards rather than taking the late tick as its new phase, so deferrals
+     *  don't pile staggered tasks onto one tick. A task that has never had one (nextRun 0,
+     *  how `scheduler:tick` / `scheduler:second` register) takes its phase from its first run. */
+    private fun nextRunAfter(task: ScheduledTask, tickCount: Long): Long {
+        val interval = task.interval.coerceAtLeast(1).toLong()
+        if (task.nextRun <= 0L || task.nextRun > tickCount) return tickCount + interval
+        val behind = tickCount - task.nextRun
+        return task.nextRun + (behind / interval + 1) * interval
+    }
+
+    /** True while [tick] runs its tasks, so [leastLoadedOffset] knows a task that is due
+     *  now still runs on this tick. */
+    private var ticking = false
+
     fun tick(tickCount: Long, tickDeadlineNs: Long = Long.MAX_VALUE) {
+        ticking = true
+        try {
+            tickInner(tickCount, tickDeadlineNs)
+        } finally {
+            ticking = false
+        }
+    }
+
+    private fun tickInner(tickCount: Long, tickDeadlineNs: Long) {
         currentTick = tickCount
 
         val toRun = tasks.filter { tickCount >= it.nextRun }
@@ -93,7 +118,7 @@ class SchedulerImpl(
             }
             if (task.repeating) {
                 val index = tasks.indexOf(task)
-                if (index >= 0) tasks[index] = task.copy(nextRun = tickCount + task.interval)
+                if (index >= 0) tasks[index] = task.copy(nextRun = nextRunAfter(task, tickCount))
             } else {
                 toRemove.add(task.id)
             }
@@ -200,12 +225,14 @@ class SchedulerImpl(
         if (interval <= 1) return 0
         val period = interval.toLong()
         val next = currentTick + 1
+        // A task that is due runs on this tick if one is under way (it may not have had
+        // its turn yet), else on the next one.
+        val dueTick = if (ticking) currentTick else next
         val loads = HashMap<Long, Int>()
         for (task in tasks) {
             if (!task.repeating || task.interval != interval) continue
-            // A task whose run is due fires on the next tick.
-            val phase = Math.floorMod(maxOf(task.nextRun, next), period)
-            loads.merge(phase, 1, Int::plus)
+            val runsAt = if (task.nextRun <= currentTick) dueTick else task.nextRun
+            loads.merge(Math.floorMod(runsAt, period), 1, Int::plus)
         }
         var best = 0
         var bestLoad = Int.MAX_VALUE

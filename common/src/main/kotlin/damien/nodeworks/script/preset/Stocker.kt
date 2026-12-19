@@ -121,6 +121,18 @@ class StockerBuilder(
     /** Spaces out planning retries while crafts keep failing, see [CraftRetryBackoff]. */
     private val craftBackoff = CraftRetryBackoff()
 
+    /** After a plan failed only because every CPU that fits it was busy: those CPUs, and
+     *  the tick it failed. Until one of them is idle the stocker doesn't plan again (a
+     *  cheap check each run), replanning anyway after [BUSY_REPLAN_TICKS] in case the
+     *  network or the tree changed. */
+    private var waitingOnCpus: List<net.minecraft.core.BlockPos>? = null
+    private var waitingSince: Long = 0L
+
+    override fun onScheduleChanged() {
+        craftBackoff.reset()
+        waitingOnCpus = null
+    }
+
     // Per-snapshot cached resolutions. Sources expand wildcards (e.g. `"chest_*"` fans
     // out to every matching card), target stays single because "maintain 64 in each of
     // chest_*" has ambiguous semantics that a power user can express with multiple
@@ -406,6 +418,14 @@ class StockerBuilder(
         val level = engine.level
         val now = level.gameTime
         if (!craftBackoff.ready(now)) return
+        waitingOnCpus?.let { cpus ->
+            val stale = now - waitingSince !in 0 until BUSY_REPLAN_TICKS
+            if (!stale && !CraftingHelper.anyIdle(level, cpus)) {
+                reportCraftFailure(CraftingHelper.ALL_CPUS_BUSY, now)
+                return
+            }
+            waitingOnCpus = null
+        }
         if (!CraftingHelper.anyCpuCouldStart(level, snapshot)) {
             reportCraftFailure(CraftingHelper.ALL_CPUS_BUSY, now)
             return
@@ -423,15 +443,28 @@ class StockerBuilder(
         CraftingHelper.currentPendingJob = null
 
         if (result == null && pending == null) {
-            craftBackoff.onFailure(now, intervalTicks)
-            CraftingHelper.lastFailReason?.let { reportCraftFailure(it, now) }
+            val reason = CraftingHelper.lastFailReason
+            val busyFitting = CraftingHelper.lastBusyFittingCpus
+            if (reason == CraftingHelper.ALL_CPUS_BUSY && busyFitting.isNotEmpty()) {
+                // Not a reason to back off: the craft can start the moment one of these
+                // frees up, and checking that costs next to nothing.
+                waitingOnCpus = busyFitting
+                waitingSince = now
+            } else {
+                craftBackoff.onFailure(now, intervalTicks)
+            }
+            reason?.let { reportCraftFailure(it, now) }
             return
         }
-        craftBackoff.reset()
 
         pendingCraftCount += batch
-        val decrement: (Boolean) -> Unit = { _ ->
+        // The wait resets only once a craft finishes. One that fails while running (its
+        // recipe gone after a pack update, a handler that never delivers) counts as a
+        // failed plan, or the stocker would submit it again on every run.
+        val decrement: (Boolean) -> Unit = { success ->
             pendingCraftCount = (pendingCraftCount - batch).coerceAtLeast(0)
+            if (success) craftBackoff.reset()
+            else craftBackoff.onFailure(engine.level.gameTime, intervalTicks)
         }
         if (pending != null && !pending.isComplete) {
             pending.onCompleteCallback = decrement
@@ -502,5 +535,9 @@ class StockerBuilder(
         /** Quiet window before a repeating verbose failure is re-logged. ~5 s
          *  at 20 tps keeps the log readable when a stocker sits stuck. */
         private const val VERBOSE_REPEAT_TICKS = 100L
+
+        /** How long a stocker waits on the CPUs that fit its craft before planning again
+         *  regardless, 30 s at 20 tps. */
+        private const val BUSY_REPLAN_TICKS = 600L
     }
 }

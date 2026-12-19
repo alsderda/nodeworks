@@ -72,4 +72,34 @@ class SchedulerStaggerTest {
         val offset = scheduler.leastLoadedOffset(Int.MAX_VALUE)
         assertEquals(3, offset)
     }
+
+    @Test
+    fun deferredTasksKeepTheirPhase() {
+        val scheduler = SchedulerImpl()
+        scheduler.initialize(0L)
+        val counter = intArrayOf(0)
+        repeat(40) { scheduler.addStaggered(20) { counter[0]++ } }
+        // The per-tick budget is gone for ticks 1-3: nothing runs, the due tasks pile up.
+        for (t in 1L..3L) scheduler.tick(t, tickDeadlineNs = 0L)
+        // Tick 4 has time and runs everything that was deferred.
+        scheduler.tick(4L)
+        val runs = runsPerTick(scheduler, counter, 5L, 64L)
+        // From the next window on, every tick is back to two tasks.
+        assertEquals(setOf(2), runs.filterKeys { it >= 21L }.values.toSet(), "runs per tick: $runs")
+    }
+
+    @Test
+    fun startInsideATickCountsTasksStillDueThisTick() {
+        val scheduler = SchedulerImpl()
+        scheduler.initialize(0L)
+        val aTicks = mutableListOf<Long>()
+        val bTicks = mutableListOf<Long>()
+        // A one-shot on tick 1 starts B, before A (registered after it) has had its turn.
+        scheduler.runOnce(1) { scheduler.addStaggered(2) { bTicks += scheduler.currentTick } }
+        scheduler.addStaggered(2) { aTicks += scheduler.currentTick }
+        for (t in 1L..8L) scheduler.tick(t)
+        assertEquals(listOf(1L, 3L, 5L, 7L), aTicks)
+        // A still runs on tick 1, so B takes the even ticks instead of sharing A's.
+        assertEquals(listOf(2L, 4L, 6L, 8L), bTicks)
+    }
 }
