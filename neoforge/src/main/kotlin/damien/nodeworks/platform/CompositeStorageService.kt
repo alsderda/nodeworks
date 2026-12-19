@@ -151,18 +151,15 @@ class CompositeStorageService(private val base: NeoForgeStorageService) : Storag
         if (Ae2Compat.isLoaded) Ae2Storage.clearAgedCopies()
     }
 
-    // AE2 may be absent: touching Ae2Storage then fails to load its AE2 classes.
-    override val agedAnswers: Long get() = (if (Ae2Compat.isLoaded) Ae2Storage.agedAnswers else 0L) + base.agedAnswers
-
     override fun forEachVariantOf(storage: ItemStorageHandle, item: Item, visit: (net.minecraft.core.component.DataComponentPatch, Long) -> Unit) {
         val a = ae2(storage)
         if (a != null) Ae2Storage.forEachVariantOf(a, item, visit) else base.forEachVariantOf(storage, item, visit)
     }
 
-    override fun countStacksOfItems(storage: ItemStorageHandle, items: Set<Item>, maxAgeTicks: Long?, filter: (ItemStack) -> Boolean): Long {
+    override fun countStock(storage: ItemStorageHandle, items: Set<Item>, maxAgeTicks: Long?, filter: (ItemStack) -> Boolean): damien.nodeworks.platform.StockCount {
         val a = ae2(storage)
-        return if (a != null) Ae2Storage.countStacksOfItems(a, items, maxAgeTicks, filter)
-            else base.countStacksOfItems(storage, items, maxAgeTicks, filter)
+        return if (a != null) Ae2Storage.countStock(a, items, maxAgeTicks, filter)
+            else base.countStock(storage, items, maxAgeTicks, filter)
     }
 
     override fun insertItemStack(storage: ItemStorageHandle, stack: ItemStack): Int {

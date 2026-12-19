@@ -1,7 +1,9 @@
 package damien.nodeworks.script
 
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import kotlin.math.abs
 
 /** Presets started together spread across their interval instead of sharing one tick. */
 class SchedulerStaggerTest {
@@ -145,27 +147,30 @@ class SchedulerStaggerTest {
 
     @Test
     fun deferredTasksAreNotStarvedByTasksRegisteredBeforeThem() {
-        val scheduler = SchedulerImpl()
+        var now = 0L
+        val scheduler = SchedulerImpl(nanoTime = { now })
         scheduler.initialize(0L)
+        val budgetNs = 200_000L
         val runs = IntArray(3)
-        var deadline = 0L
-        // Each task uses up the whole tick budget, so only one runs per tick.
+        // Each task uses up the whole tick budget (the fake clock moves to the deadline),
+        // so only one runs per tick.
         fun hog(i: Int): () -> Unit = {
             runs[i]++
-            while (System.nanoTime() < deadline) { /* spin */ }
+            now += budgetNs
         }
         scheduler.addStaggered(1, hog(0))
         scheduler.addStaggered(1, hog(1))
         scheduler.addStaggered(20, hog(2))
         for (t in 1L..60L) {
-            deadline = System.nanoTime() + 200_000L
-            scheduler.tick(t, tickDeadlineNs = deadline)
+            scheduler.tick(t, tickDeadlineNs = now + budgetNs)
         }
-        // The every-tick tasks share the ticks, and the slow one still gets its turns.
-        // At most one task per tick (a tick may lose its short budget to JVM jitter).
-        assert(runs.sum() <= 60) { "more than one task per tick: ${runs.toList()}" }
-        assert(runs[1] >= 25) { "second every-tick task starved: ${runs.toList()}" }
-        assert(runs[2] >= 2) { "20-tick task starved: ${runs.toList()}" }
+        // The every-tick tasks are always due, so every tick runs exactly one task.
+        assertEquals(60, runs.sum(), "runs per task: ${runs.toList()}")
+        // The 20-tick task is due on ticks 1, 21 and 41, and runs once for each.
+        assertEquals(3, runs[2], "runs per task: ${runs.toList()}")
+        // The two every-tick tasks split the remaining 57 ticks between them.
+        assertEquals(57, runs[0] + runs[1], "runs per task: ${runs.toList()}")
+        assertTrue(abs(runs[0] - runs[1]) <= 1, "every-tick tasks unevenly served: ${runs.toList()}")
     }
 
     @Test
@@ -182,26 +187,29 @@ class SchedulerStaggerTest {
 
     @Test
     fun aTaskReRegisteringItselfDoesNotStarveOthers() {
-        val scheduler = SchedulerImpl()
+        var now = 0L
+        val scheduler = SchedulerImpl(nanoTime = { now })
         scheduler.initialize(0L)
-        var deadline = 0L
+        val budgetNs = 200_000L
         var otherRuns = 0
         var hogId = 0
         lateinit var hog: () -> Unit
+        // Re-registers itself on every run and uses up the whole tick budget.
         hog = {
             scheduler.cancelTaskById(hogId)
             hogId = scheduler.addTick(hog)
-            while (System.nanoTime() < deadline) { /* spin */ }
+            now += budgetNs
         }
         hogId = scheduler.addTick(hog)
         scheduler.addTick {
             otherRuns++
-            while (System.nanoTime() < deadline) { /* spin */ }
+            now += budgetNs
         }
         for (t in 1L..20L) {
-            deadline = System.nanoTime() + 200_000L
-            scheduler.tick(t, tickDeadlineNs = deadline)
+            scheduler.tick(t, tickDeadlineNs = now + budgetNs)
         }
-        assert(otherRuns >= 7) { "other task ran only $otherRuns times" }
+        // Only one task fits in a tick. The re-registered hog is queued behind the other
+        // task once it has been deferred, so they alternate: the other runs on ticks 2, 4, ..., 20.
+        assertEquals(10, otherRuns, "other task ran $otherRuns times")
     }
 }

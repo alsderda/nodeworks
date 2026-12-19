@@ -43,31 +43,31 @@ class NeoForgeStorageService : StorageService {
 
     private val agedCopies = HashMap<AgedKey, AgedCopy>()
     private var agedSweepTick = Long.MIN_VALUE
-    private var agedAnswerCount = 0L
 
-    override val agedAnswers: Long get() = agedAnswerCount
-
-    override fun countStacksOfItems(
+    override fun countStock(
         storage: ItemStorageHandle,
         items: Set<net.minecraft.world.item.Item>,
         maxAgeTicks: Long?,
         filter: (ItemStack) -> Boolean,
-    ): Long {
+    ): StockCount {
         val handle = storage as NeoForgeItemStorageHandle
-        val key = handle.agedKey
-        // A storage with no block entity (a composter's output) can't be told apart from
-        // a block that replaced it, so it is always counted live.
-        if (maxAgeTicks == null || key == null || handle.blockEntity == null ||
-            damien.nodeworks.script.ServerPolicy.current.exactStockerCountsOtherStorages) {
-            return countStacksByPredicate(storage) { it.item in items && filter(it) }
-        }
-        val copy = agedCopy(handle, key, maxAgeTicks.coerceAtLeast(0L))
+        val origin = handle.origin
+        fun live() = StockCount(countStacksByPredicate(storage) { it.item in items && filter(it) }, fromCopy = false)
+        if (maxAgeTicks == null || origin == null ||
+            damien.nodeworks.script.ServerPolicy.current.exactStockerCountsOtherStorages) return live()
+        // Looked up only here, so handles made for moves don't pay for the feature. A
+        // storage with no block entity (a composter's output) can't be told apart from a
+        // block that replaced it, so it is always counted live.
+        val (level, pos, face) = origin
+        val blockEntity = level.getBlockEntity(pos) ?: return live()
+        val (copy, reused) = agedCopy(handle, AgedKey(level.dimension(), pos.immutable(), face), blockEntity,
+            maxAgeTicks.coerceAtLeast(0L))
         var total = 0L
         for (item in items) {
             val variants = copy.byItem[item] ?: continue
             for ((stack, count) in variants) if (filter(stack)) total += count
         }
-        return total
+        return StockCount(total, fromCopy = reused)
     }
 
     /** Drops copies nobody asked for within their own age, so storages that left the
@@ -85,17 +85,23 @@ class NeoForgeStorageService : StorageService {
         agedSweepTick = Long.MIN_VALUE
     }
 
-    private fun agedCopy(handle: NeoForgeItemStorageHandle, key: AgedKey, maxAge: Long): AgedCopy {
+    /** The copy of [handle]'s storage, and whether it was reused rather than made now. */
+    private fun agedCopy(
+        handle: NeoForgeItemStorageHandle,
+        key: AgedKey,
+        blockEntity: net.minecraft.world.level.block.entity.BlockEntity,
+        maxAge: Long,
+    ): Pair<AgedCopy, Boolean> {
         val now = PlatformServices.modState.tickCount
         sweepAgedCopies(now)
         agedCopies[key]?.let { copy ->
-            val sameBlock = copy.blockEntity?.get() === handle.blockEntity
+            val sameBlock = copy.blockEntity?.get() === blockEntity
             if (sameBlock && now - copy.tick in 0..maxAge) {
                 if (maxAge > copy.maxAge) copy.maxAge = maxAge
-                // Every reuse counts as aged, also one made earlier this tick: Nodeworks'
-                // own moves since then (another stocker filling the same chest) aren't in it.
-                agedAnswerCount++
-                return copy
+                // Every reuse counts as from a copy, also one made earlier this tick:
+                // Nodeworks' own moves since then (another stocker filling the same chest)
+                // aren't in it.
+                return copy to true
             }
         }
         // Variants grouped by item and components through a hash map, so a storage with
@@ -111,9 +117,12 @@ class NeoForgeStorageService : StorageService {
         for ((resource, count) in totals) {
             byItem.getOrPut(resource.item) { ArrayList(1) }.add(resource.toStack(1) to count)
         }
-        val copy = AgedCopy(byItem, now, handle.blockEntity?.let { java.lang.ref.WeakReference(it) }, maxAge)
+        // A reader asking for a fresh answer (age 0, after its craft finished) still leaves
+        // a copy the others may use for the configured age.
+        val keep = maxOf(maxAge, damien.nodeworks.script.ServerPolicy.current.stockerCountMaxAgeTicks.toLong())
+        val copy = AgedCopy(byItem, now, java.lang.ref.WeakReference(blockEntity), keep)
         agedCopies[key] = copy
-        return copy
+        return copy to false
     }
 
     override fun getItemStorage(level: ServerLevel, pos: BlockPos, face: Direction): ItemStorageHandle? {
@@ -124,8 +133,7 @@ class NeoForgeStorageService : StorageService {
         val resourceHandler = level.getCapability(Capabilities.Item.BLOCK, pos, face) ?: return null
         return NeoForgeItemStorageHandle(
             IItemHandler.of(resourceHandler), resourceHandler,
-            agedKey = AgedKey(level.dimension(), pos.immutable(), face),
-            blockEntity = level.getBlockEntity(pos),
+            origin = StorageOrigin(level, pos.immutable(), face),
         )
     }
 
@@ -972,13 +980,13 @@ class NeoForgeItemStorageHandle(
     val handler: IItemHandler,
     val routed: ResourceHandler<ItemResource>? = null,
     /** Where the handle came from, so stockers may share a copy of its contents (see
-     *  [NeoForgeStorageService.countStacksOfItems]). Null for handles that are only part
-     *  of a block (slot-filtered views), which are always counted live. */
-    val agedKey: NeoForgeStorageService.AgedKey? = null,
-    /** The block entity at [agedKey] when the handle was made, so a copy taken from a
-     *  block that has since been replaced is not used. */
-    val blockEntity: net.minecraft.world.level.block.entity.BlockEntity? = null,
+     *  [NeoForgeStorageService.countStock]). Null for handles that are only part of a
+     *  block (slot-filtered views), which are always counted live. */
+    val origin: StorageOrigin? = null,
 ) : ItemStorageHandle
+
+/** The block and face a [NeoForgeItemStorageHandle] was resolved from. */
+data class StorageOrigin(val level: ServerLevel, val pos: BlockPos, val face: Direction)
 
 class NeoForgeFluidStorageHandle(val handler: IFluidHandler) : FluidStorageHandle
 

@@ -25,6 +25,9 @@ class SchedulerImpl(
      *  ScriptEngine to read from [ServerPolicy]; default is a no-op so
      *  [ResumeScheduler] (which has no script-side caller) is unaffected. */
     private val assertCanRegister: (currentSize: Int, kind: String) -> Unit = { _, _ -> },
+    /** Wall-clock source for the per-tick budget, in [System.nanoTime] units. Tests pass a
+     *  fake clock so the budget is exact instead of depending on how fast the machine is. */
+    private val nanoTime: () -> Long = System::nanoTime,
 ) {
 
     private data class ScheduledTask(
@@ -102,7 +105,7 @@ class SchedulerImpl(
             // Per-tick budget: if the engine's slice is gone, the remaining tasks
             // sit untouched. Their nextRun is in the past so the next tick picks
             // them up again, no execution is silently skipped, just deferred.
-            if (System.nanoTime() >= tickDeadlineNs) {
+            if (nanoTime() >= tickDeadlineNs) {
                 for (rest in toRun.subList(index, toRun.size)) skippedSince.putIfAbsent(rest.id, tickCount)
                 break
             }

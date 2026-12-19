@@ -212,6 +212,13 @@ class StockerBuilder(
     }
 
     override fun onSnapshotChanged(snapshot: NetworkSnapshot) {
+        // The snapshot is rebuilt on every run, so only a real change to the CPUs (one
+        // added, removed or resized) ends the wait for the busy ones: a stocker whose
+        // fitting CPUs are gone, or that could use a new one, plans again right away.
+        if (waitingOnCpus != null) {
+            val before = lastSnapshotSeen?.cpus?.map { it.pos to it.bufferCapacity }
+            if (before != snapshot.cpus.map { it.pos to it.bufferCapacity }) waitingOnCpus = null
+        }
         resolvedSources = sources.flatMap { expandCardRef(snapshot, it) }
         resolvedTarget = when (val t = target) {
             is CardRef.Named -> snapshot.findByAlias(t.alias)?.let {
@@ -240,7 +247,7 @@ class StockerBuilder(
         //    With exact stocker counts off (server config: exactStockerCounts for AE2,
         //    exactStockerCountsOtherStorages for everything else), a storage may answer
         //    from a shared copy a few ticks old. Each backend checks its own setting.
-        val countItems = rules.exactItems()
+        val countItems = rules.exactItems(level.registryAccess())
         val policy = damien.nodeworks.script.ServerPolicy.current
         //    null counts live, 0 asks for a copy made this tick (after one of our crafts
         //    finished, so the copy shows its output).
@@ -269,10 +276,9 @@ class StockerBuilder(
             is CardRef.Named -> {
                 val storage = namedStorage!!
                 if (countItems != null) {
-                    val before = PlatformServices.storage.agedAnswers
-                    val count = PlatformServices.storage.countStacksOfItems(storage, countItems, countAge, pred)
-                    if (PlatformServices.storage.agedAnswers != before) agedParts.add(storage to count)
-                    count
+                    val answer = PlatformServices.storage.countStock(storage, countItems, countAge, pred)
+                    if (answer.fromCopy) agedParts.add(storage to answer.count)
+                    answer.count
                 } else PlatformServices.storage.countStacksByPredicate(storage, pred)
             }
         }
@@ -285,12 +291,13 @@ class StockerBuilder(
         fun liveStock(): Int {
             var live = total
             for ((storage, aged) in agedParts) {
-                live += PlatformServices.storage.countStacksOfItems(storage, countItems!!, null, pred) - aged
+                live += PlatformServices.storage.countStacksOfItems(storage, countItems!!, pred) - aged
             }
             return clampInt(live)
         }
 
-        var need = keepAmount - current - pendingCraftCount
+        val stock = StockNeed(keepAmount, pendingCraftCount, current, countWasLive, ::liveStock)
+        var need = stock.staleNeed
         if (need <= 0) return
 
         // A shortage seen in an aged copy is counted again live before anything is
@@ -298,7 +305,6 @@ class StockerBuilder(
         // pulled (into a full grid that may overflow into a condenser) or crafted again.
         // Only a stocker that is about to act pays for the live count: the craft-only
         // path confirms inside issueCraft, after the cheap reasons not to craft.
-        var confirmed = countWasLive
         // Pool into the pool, or a channel into itself, moves nothing (see movePoolToTarget),
         // so `ensure(...):to(network)` doesn't count as pulling.
         val pulls = mode != StockerMode.CRAFT_ONLY && resolvedSources.any { source ->
@@ -309,9 +315,8 @@ class StockerBuilder(
             }
         }
         val drains = mode == StockerMode.CRAFT_ONLY && (targetRef is CardRef.Named || targetRef is CardRef.Channel)
-        if (!confirmed && (pulls || drains)) {
-            need = keepAmount - liveStock() - pendingCraftCount
-            confirmed = true
+        if (pulls || drains) {
+            need = stock.liveNeed()
             if (need <= 0) return
         }
 
@@ -340,7 +345,7 @@ class StockerBuilder(
         // 2c. Out of move time (the moves themselves were slow): the pulls or drains
         //     above may have been cut short, so the shortage may be stock that's still to be
         //     moved. Don't craft for it this run. After a few such runs in a row craft anyway,
-        //     so a stocker whose counting always takes that long isn't stuck for good.
+        //     so a stocker whose moves are always that slow isn't stuck for good.
         if ((pulls || drains) && !moveTimeLeft()) {
             lastRunOutOfMoveTime = true
             if (++outOfMoveTimeRuns < MAX_OUT_OF_MOVE_TIME_RUNS) return
@@ -350,10 +355,7 @@ class StockerBuilder(
         // 3. Crafting phase (POOL_OR_CRAFT / CRAFT_ONLY).
         //    Unconfirmed here means nothing moved yet (pulls and drains confirm first).
         if (mode == StockerMode.POOL_OR_CRAFT || mode == StockerMode.CRAFT_ONLY) {
-            val liveNeed: (() -> Int)? = if (!confirmed) {
-                { keepAmount - liveStock() - pendingCraftCount }
-            } else null
-            issueCraft(need, liveNeed)
+            issueCraft(need, if (stock.confirmed) null else stock::liveNeed)
         }
     }
 
@@ -544,9 +546,7 @@ class StockerBuilder(
 
         // Checked last, after the cheap reasons not to craft, so a stocker that can't
         // craft anyway doesn't pay for a live count on every run.
-        val need = confirmNeed()
-        if (need <= 0) return
-        val batch = if (batchSize > 0) batchSize else need
+        val batch = StockNeed.craftBatch(confirmNeed(), batchSize) ?: return
 
         CraftingHelper.currentPendingJob = null
         val result = try {
@@ -668,5 +668,35 @@ class StockerBuilder(
 
         /** Runs in a row that may skip crafting because move time ran out, see tickOnce. */
         private const val MAX_OUT_OF_MOVE_TIME_RUNS = 3
+    }
+}
+
+/** The shortage a stocker acts on. [staleCount] may come partly from shared copies a few
+ *  ticks old (unless [countWasLive]); [liveCount] counts again live. Nothing may be pulled,
+ *  drained or crafted for a shortage only the copies show: the stocker asks [liveNeed]
+ *  first. Kept apart from the stocker so that rule can be tested without a world. */
+internal class StockNeed(
+    private val keep: Int,
+    private val pending: Int,
+    staleCount: Int,
+    countWasLive: Boolean,
+    private val liveCount: () -> Int,
+) {
+    /** The shortage the first count shows. Nothing to do when it is 0 or less. */
+    val staleNeed: Int = keep - staleCount - pending
+
+    private var live: Int? = if (countWasLive) staleNeed else null
+
+    /** True once the shortage is known from a live count. */
+    val confirmed: Boolean get() = live != null
+
+    /** The shortage from a live count, counted at most once. Only valid before anything
+     *  moved this run. */
+    fun liveNeed(): Int = live ?: (keep - liveCount() - pending).also { live = it }
+
+    companion object {
+        /** How many to craft for a live-confirmed [need], or null for none. */
+        fun craftBatch(need: Int, batchSize: Int): Int? =
+            if (need <= 0) null else if (batchSize > 0) batchSize else need
     }
 }

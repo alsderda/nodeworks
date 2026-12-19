@@ -207,7 +207,12 @@ When off, stockers that keep exact items (no tags, wildcards or regex in
 `stockerCountMaxAgeTicks` old (default 20, one second), so a stocker may notice a
 drop up to that long late. Before it pulls from its sources or submits a craft,
 the stock is counted again live, so nothing is moved or crafted for stock that
-has meanwhile arrived.
+has meanwhile arrived. An ME Chest is always counted live, since AE2 hands out a
+new view of it on every lookup and a copy of it could never be found again.
+
+Counting doesn't use up a stocker's move time (`maxItemMoveMsPerTickPerNetwork`):
+after a slow count, its moves still get their full time. A run on a very big
+storage can therefore take the count time plus the move time.
 
 ## Example: arrow dispenser with fallback crafting
 
