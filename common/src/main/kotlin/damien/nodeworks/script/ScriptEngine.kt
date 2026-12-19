@@ -250,8 +250,10 @@ class ScriptEngine(
      *  other card-NBT mutations) the player makes mid-script. Cheap on small
      *  networks, ~O(n) on connectable count, fine to run once per preset
      *  tick (presets default to 20-tick intervals = once per second). */
-    internal fun refreshSnapshot() {
-        networkSnapshot = NetworkDiscovery.discoverNetwork(level, networkEntryNode)
+    /** Walk the network again, or reuse a walk at most [maxAgeTicks] old. Any change to
+     *  the network or to a card in it drops the kept walk, see [NetworkDiscovery.discoverNetwork]. */
+    internal fun refreshSnapshot(maxAgeTicks: Long = 0L) {
+        networkSnapshot = NetworkDiscovery.discoverNetwork(level, networkEntryNode, maxAgeTicks)
     }
 
     /** Log an error through the terminal's log callback. Presets use this when

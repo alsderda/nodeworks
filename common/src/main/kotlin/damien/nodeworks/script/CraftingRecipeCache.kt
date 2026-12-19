@@ -34,10 +34,9 @@ object CraftingRecipeCache {
 
     private const val MAX_ENTRIES = 4096
 
-    /** How long "no recipe matches this grid" is trusted, 5 s at 20 tps. Long enough to
-     *  cover every lookup of one plan, short enough that a recipe a world change unlocks
-     *  is picked up soon. */
-    private const val MISS_TTL_TICKS = 100L
+    /** How long "no recipe matches this grid" is trusted, 1 min at 20 tps, like a match.
+     *  A recipe a world change unlocks is picked up within that, a reload clears it at once. */
+    private const val MISS_TTL_TICKS = 1200L
 
     /** How long a match is trusted before the full lookup runs again, 1 min at 20 tps. */
     private const val HIT_TTL_TICKS = 1200L

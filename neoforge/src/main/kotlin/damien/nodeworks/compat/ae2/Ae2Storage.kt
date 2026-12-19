@@ -307,6 +307,21 @@ object Ae2Storage {
 
     /** [countStacksByPredicate] over [items] only: AE2 indexes its counter by item, so
      *  each item's variants are found without walking every other type. */
+    /** Each variant of [item] with its count, through the counter's per-item index. */
+    fun forEachVariantOf(h: Ae2ItemStorageHandle, item: Item, visit: (net.minecraft.core.component.DataComponentPatch, Long) -> Unit) {
+        val probe = AEItemKey.of(item)
+        if (probe == null || probe.item !== item) {
+            // No key from the default stack, see [countStacksOfItems].
+            forEachItemKey(h) { key, n -> if (key.item === item) visit(key.readOnlyStack.componentsPatch, n) }
+            return
+        }
+        for (entry in snapshot(h.me, h.grid).findFuzzy(probe, FuzzyMode.IGNORE_ALL)) {
+            val key = entry.key as? AEItemKey ?: continue
+            if (key.item !== item || entry.longValue <= 0L) continue
+            visit(key.readOnlyStack.componentsPatch, entry.longValue)
+        }
+    }
+
     fun countStacksOfItems(h: Ae2ItemStorageHandle, items: Set<Item>, filter: (ItemStack) -> Boolean): Long {
         val snap = snapshot(h.me, h.grid)
         var total = 0L

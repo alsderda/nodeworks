@@ -31,6 +31,9 @@ import org.luaj.vm2.lib.TwoArgFunction
  *  per-run item cap. */
 private const val MAX_FLUID_MB_PER_RUN = 9_000L
 
+/** Oldest network walk a preset run reuses, one second. */
+private const val MAX_SNAPSHOT_AGE_TICKS = 19L
+
 abstract class PresetBuilder<TSelf : PresetBuilder<TSelf>>(
     protected val engine: ScriptEngine,
 ) {
@@ -155,9 +158,12 @@ abstract class PresetBuilder<TSelf : PresetBuilder<TSelf>>(
         // Live-refresh the snapshot before each tick so card NBT changes the
         // player makes mid-script (Storage Card filter mode/rules, channel,
         // priority, etc.) take effect on the very next preset run instead of
-        // sticking around until the script is restarted. Cost is one
-        // network walk per preset interval, fine for typical networks.
-        engine.refreshSnapshot()
+        // sticking around until the script is restarted. A walk up to one
+        // interval old (at most a second) is reused, as the Import and Export
+        // Chests do: presets spread over every tick would otherwise walk the
+        // whole network every tick. Changes to the network or its cards drop
+        // the kept walk, so they still show on the next run.
+        engine.refreshSnapshot(maxAgeTicks = (intervalTicks - 1).toLong().coerceIn(0L, MAX_SNAPSHOT_AGE_TICKS))
         val snap = engine.currentSnapshot() ?: return
         if (snap !== lastSnapshotSeen) {
             onSnapshotChanged(snap)
