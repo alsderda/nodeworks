@@ -49,6 +49,28 @@ internal class RuleSet {
 
     private fun hasComponents(rule: String): Boolean = rule.indexOf('[') >= 0
 
+    /** The only items [matchesStack] can accept, when every allow rule names one item
+     *  (a plain id or an id with components, optionally `$item:`), else null. Counting
+     *  can then look at those items alone. Deny rules don't widen it, they are still
+     *  applied by [matchesStack] on each stack. */
+    fun exactItems(registries: HolderLookup.Provider): Set<net.minecraft.world.item.Item>? {
+        if (allow.isEmpty()) return null
+        val out = HashSet<net.minecraft.world.item.Item>()
+        for (rule in allow) {
+            var parsed = damien.nodeworks.script.FilterRule.parse(rule, registries)
+            if (parsed is damien.nodeworks.script.FilterRule.Kinded) {
+                if (parsed.kind != ResourceKind.ITEM) continue
+                parsed = parsed.inner
+            }
+            val itemRule = parsed as? damien.nodeworks.script.FilterRule.Item ?: return null
+            // An id the registry doesn't know matches no stack, so it adds no item.
+            val id = net.minecraft.resources.Identifier.tryParse(itemRule.itemId) ?: continue
+            val item = net.minecraft.core.registries.BuiltInRegistries.ITEM.getOptional(id).orElse(null) ?: continue
+            out.add(item)
+        }
+        return out
+    }
+
     fun stackPredicate(registries: HolderLookup.Provider): (ItemStack) -> Boolean =
         { stack -> matchesStack(stack, registries) }
 
