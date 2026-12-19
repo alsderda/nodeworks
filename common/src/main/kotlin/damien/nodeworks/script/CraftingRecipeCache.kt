@@ -28,9 +28,9 @@ import java.lang.ref.WeakReference
  * [MISS_TTL_TICKS], and a match [HIT_TTL_TICKS]: a recipe the world unlocks may outrank
  * the remembered one for the same grid while that one still matches. Matches remembered
  * together expire together, so at most [REFRESHES_PER_TICK] of those that still match
- * are looked up again per tick, the rest stay in use until a later tick, but never
- * past twice [HIT_TTL_TICKS], so a match that always loses the refresh race to others
- * looked up just before it still gets looked up again.
+ * are looked up again per tick, the rest stay in use until a later tick. One that
+ * missed its turn is owed one, and while any are owed only they are refreshed, so a
+ * match always looked up after others still gets its turn.
  */
 object CraftingRecipeCache {
 
@@ -48,6 +48,12 @@ object CraftingRecipeCache {
     private const val REFRESHES_PER_TICK = 2
 
     private var refreshTick = Long.MIN_VALUE
+
+    /** Expired matches that ran out of refreshes, with the tick they first did. */
+    private val owed = HashMap<Key, Long>()
+
+    /** How long an owed turn waits for its grid to be looked up again. */
+    private const val OWED_TTL_TICKS = 2 * HIT_TTL_TICKS
     private var refreshesLeft = 0
 
     /** A lookup result: the recipe, or null for a miss, remembered at game tick [at]. */
@@ -70,6 +76,7 @@ object CraftingRecipeCache {
         val rm = level.recipeAccess() ?: return null
         if (owner?.get() !== rm) {
             entries.clear()
+            owed.clear()
             owner = WeakReference(rm)
         }
         val key = Key(level.dimension(), grid.map { if (it.isEmpty) null else Slot(it.item, it.count, it.componentsPatch) })
@@ -85,10 +92,15 @@ object CraftingRecipeCache {
                     if (refreshTick != now) {
                         refreshTick = now
                         refreshesLeft = REFRESHES_PER_TICK
+                        // Owed turns lapse when their grid stops being looked up.
+                        owed.entries.removeIf { (k, t) -> now - t !in 0 until OWED_TTL_TICKS || !entries.containsKey(k) }
                     }
-                    // Out of refreshes this tick: the remembered recipe still matches, use it,
-                    // unless it is overdue by a whole extra TTL.
-                    if (refreshesLeft <= 0 && age in 0 until 2 * HIT_TTL_TICKS) return holder
+                    // Others are owed a refresh first, use the remembered recipe for now.
+                    if (owed.isNotEmpty() && key !in owed) return holder
+                    if (refreshesLeft <= 0) {
+                        owed.putIfAbsent(key, now)
+                        return holder
+                    }
                     refreshesLeft--
                 }
             } else if (age in 0 until MISS_TTL_TICKS) {
@@ -97,6 +109,7 @@ object CraftingRecipeCache {
         }
         val found = rm.getRecipeFor(RecipeType.CRAFTING, input, level).orElse(null)
         entries[key] = Entry(found, now)
+        owed.remove(key)
         return found
     }
 
@@ -104,6 +117,7 @@ object CraftingRecipeCache {
     @Synchronized
     fun clear() {
         entries.clear()
+        owed.clear()
         owner = null
     }
 }

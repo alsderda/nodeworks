@@ -167,4 +167,41 @@ class SchedulerStaggerTest {
         assert(runs[1] >= 25) { "second every-tick task starved: ${runs.toList()}" }
         assert(runs[2] >= 2) { "20-tick task starved: ${runs.toList()}" }
     }
+
+    @Test
+    fun withoutBudgetPressureTasksRunInRegistrationOrder() {
+        val scheduler = SchedulerImpl()
+        scheduler.initialize(0L)
+        val order = mutableListOf<String>()
+        // Like a script doing scheduler:delay(1, init) before scheduler:tick(work).
+        scheduler.runOnce(1) { order += "init" }
+        scheduler.addTick { order += "work" }
+        scheduler.tick(1L)
+        assertEquals(listOf("init", "work"), order)
+    }
+
+    @Test
+    fun aTaskReRegisteringItselfDoesNotStarveOthers() {
+        val scheduler = SchedulerImpl()
+        scheduler.initialize(0L)
+        var deadline = 0L
+        var otherRuns = 0
+        var hogId = 0
+        lateinit var hog: () -> Unit
+        hog = {
+            scheduler.cancelTaskById(hogId)
+            hogId = scheduler.addTick(hog)
+            while (System.nanoTime() < deadline) { /* spin */ }
+        }
+        hogId = scheduler.addTick(hog)
+        scheduler.addTick {
+            otherRuns++
+            while (System.nanoTime() < deadline) { /* spin */ }
+        }
+        for (t in 1L..20L) {
+            deadline = System.nanoTime() + 200_000L
+            scheduler.tick(t, tickDeadlineNs = deadline)
+        }
+        assert(otherRuns >= 7) { "other task ran only $otherRuns times" }
+    }
 }

@@ -76,6 +76,9 @@ object NetworkStorageHelper {
         /** With [items]: how old a copy of a storage's contents may answer, see
          *  [PlatformServices.storage]'s countStacksOfItems. */
         maxAgeTicks: Long? = null,
+        /** When set, each storage that answered from a copy made on an earlier tick is
+         *  added here with its answer (see StorageService.agedAnswers). */
+        agedParts: MutableList<Pair<ItemStorageHandle, Long>>? = null,
     ): Long {
         var total = 0L
         val visited = HashSet<BlockPos>()
@@ -84,8 +87,12 @@ object NetworkStorageHelper {
             val cap = card.capability as? StorageSideCapability ?: continue
             if (!visited.add(cap.adjacentPos)) continue
             val storage = getStorage(level, card) ?: continue
-            total += if (items != null) PlatformServices.storage.countStacksOfItems(storage, items, maxAgeTicks, predicate)
-                else PlatformServices.storage.countStacksByPredicate(storage, predicate)
+            total += if (items != null) {
+                val before = PlatformServices.storage.agedAnswers
+                val count = PlatformServices.storage.countStacksOfItems(storage, items, maxAgeTicks, predicate)
+                if (agedParts != null && PlatformServices.storage.agedAnswers != before) agedParts.add(storage to count)
+                count
+            } else PlatformServices.storage.countStacksByPredicate(storage, predicate)
         }
         return total
     }

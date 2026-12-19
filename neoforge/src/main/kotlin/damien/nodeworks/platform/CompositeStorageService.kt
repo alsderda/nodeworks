@@ -141,7 +141,8 @@ class CompositeStorageService(private val base: NeoForgeStorageService) : Storag
         return if (a != null) Ae2Storage.countStacksByPredicate(a, filter) else base.countStacksByPredicate(storage, filter)
     }
 
-    override val agedAnswers: Long get() = Ae2Storage.agedAnswers + base.agedAnswers
+    // AE2 may be absent: touching Ae2Storage then fails to load its AE2 classes.
+    override val agedAnswers: Long get() = (if (Ae2Compat.isLoaded) Ae2Storage.agedAnswers else 0L) + base.agedAnswers
 
     override fun forEachVariantOf(storage: ItemStorageHandle, item: Item, visit: (net.minecraft.core.component.DataComponentPatch, Long) -> Unit) {
         val a = ae2(storage)

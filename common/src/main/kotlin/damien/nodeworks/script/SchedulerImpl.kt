@@ -76,6 +76,9 @@ class SchedulerImpl(
      *  now still runs on this tick. */
     private var ticking = false
 
+    /** Tasks the per-tick budget skipped, with the tick they were first skipped on. */
+    private val skippedSince = HashMap<Int, Long>()
+
     fun tick(tickCount: Long, tickDeadlineNs: Long = Long.MAX_VALUE) {
         ticking = true
         try {
@@ -88,17 +91,22 @@ class SchedulerImpl(
     private fun tickInner(tickCount: Long, tickDeadlineNs: Long) {
         currentTick = tickCount
 
-        // Oldest due first (stable, so tasks due on the same tick keep registration
-        // order): a task the per-tick budget deferred gets its turn on the next tick
-        // instead of waiting behind tasks registered before it, which come due again
-        // on every tick and could otherwise use up the budget forever.
-        val toRun = tasks.filter { tickCount >= it.nextRun }.sortedBy { it.nextRun }
+        // Tasks the per-tick budget skipped go first, longest waiting first, so they
+        // aren't starved by tasks registered before them that come due on every tick.
+        // The rest keep registration order, and without budget pressure nothing moves.
+        val due = tasks.filter { tickCount >= it.nextRun }
+        val toRun = if (skippedSince.isEmpty()) due
+            else due.sortedBy { skippedSince[it.id] ?: Long.MAX_VALUE }
         val toRemove = mutableListOf<Int>()
-        for (task in toRun) {
+        for ((index, task) in toRun.withIndex()) {
             // Per-tick budget: if the engine's slice is gone, the remaining tasks
             // sit untouched. Their nextRun is in the past so the next tick picks
             // them up again, no execution is silently skipped, just deferred.
-            if (System.nanoTime() >= tickDeadlineNs) break
+            if (System.nanoTime() >= tickDeadlineNs) {
+                for (rest in toRun.subList(index, toRun.size)) skippedSince.putIfAbsent(rest.id, tickCount)
+                break
+            }
+            skippedSince.remove(task.id)
             // Cancelled by a task that ran earlier this tick (a preset stopped from a callback).
             if (tasks.none { it.id == task.id }) continue
             val outcome = runCallback("scheduler-task-${task.id}") { task.callback.call() }
@@ -132,6 +140,10 @@ class SchedulerImpl(
             }
         }
         tasks.removeAll { it.id in toRemove }
+        if (skippedSince.isNotEmpty()) {
+            val live = tasks.mapTo(HashSet()) { it.id }
+            skippedSince.keys.retainAll(live)
+        }
 
         val doneJobs = mutableListOf<PendingJob>()
         for (job in pendingJobs.toList()) {
@@ -181,6 +193,7 @@ class SchedulerImpl(
 
     fun clear() {
         tasks.clear()
+        skippedSince.clear()
         pendingJobs.clear()
         nextId = 1
         currentTick = 0

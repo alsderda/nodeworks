@@ -244,21 +244,40 @@ class StockerBuilder(
             val card = resolvedTarget as? ResolvedRef.Card ?: return
             CardStorage.forCard(level, card.snapshot, card.faceOverride) ?: return
         } else null
-        fun countStock(age: Long?): Int = when (targetRef) {
-            is CardRef.Pool -> NetworkStorageHelper.countItemsInt(level, snapshot, pred, items = countItems, maxAgeTicks = age)
-            is CardRef.Channel -> NetworkStorageHelper.countItemsInt(
-                level, snapshot, pred, damien.nodeworks.network.ChannelFilter.Color(targetRef.color), countItems, age,
+        // Storages that answered from an older copy, with what they answered, so the
+        // live recount reads only those again and keeps the rest of the first count.
+        val agedParts = ArrayList<Pair<damien.nodeworks.platform.ItemStorageHandle, Long>>()
+        val total = when (targetRef) {
+            is CardRef.Pool -> NetworkStorageHelper.countItems(
+                level, snapshot, pred, items = countItems, maxAgeTicks = countAge, agedParts = agedParts,
+            )
+            is CardRef.Channel -> NetworkStorageHelper.countItems(
+                level, snapshot, pred, damien.nodeworks.network.ChannelFilter.Color(targetRef.color), countItems,
+                countAge, agedParts,
             )
             is CardRef.Named -> {
-                val count = if (countItems != null) PlatformServices.storage.countStacksOfItems(namedStorage!!, countItems, age, pred)
-                    else PlatformServices.storage.countStacksByPredicate(namedStorage!!, pred)
-                count.coerceIn(0L, Int.MAX_VALUE.toLong()).toInt()
+                val storage = namedStorage!!
+                if (countItems != null) {
+                    val before = PlatformServices.storage.agedAnswers
+                    val count = PlatformServices.storage.countStacksOfItems(storage, countItems, countAge, pred)
+                    if (PlatformServices.storage.agedAnswers != before) agedParts.add(storage to count)
+                    count
+                } else PlatformServices.storage.countStacksByPredicate(storage, pred)
             }
         }
-        val agedBefore = PlatformServices.storage.agedAnswers
-        val current = countStock(countAge)
+        fun clampInt(n: Long): Int = n.coerceIn(0L, Int.MAX_VALUE.toLong()).toInt()
+        val current = clampInt(total)
         // Live unless some storage really answered from an older copy (only AE2 keeps one).
-        val countWasLive = PlatformServices.storage.agedAnswers == agedBefore
+        val countWasLive = agedParts.isEmpty()
+        /** The count with every aged answer replaced by a live one. Only valid before
+         *  anything moves, the other storages' answers are from the first count. */
+        fun liveStock(): Int {
+            var live = total
+            for ((storage, aged) in agedParts) {
+                live += PlatformServices.storage.countStacksOfItems(storage, countItems!!, null, pred) - aged
+            }
+            return clampInt(live)
+        }
 
         var need = keepAmount - current - pendingCraftCount
         if (need <= 0) return
@@ -280,7 +299,7 @@ class StockerBuilder(
         }
         val drains = mode == StockerMode.CRAFT_ONLY && (targetRef is CardRef.Named || targetRef is CardRef.Channel)
         if (!confirmed && (pulls || drains)) {
-            need = keepAmount - countStock(null) - pendingCraftCount
+            need = keepAmount - liveStock() - pendingCraftCount
             confirmed = true
             if (need <= 0) return
         }
@@ -304,9 +323,10 @@ class StockerBuilder(
         }
 
         // 3. Crafting phase (POOL_OR_CRAFT / CRAFT_ONLY).
+        //    Unconfirmed here means nothing moved yet (pulls and drains confirm first).
         if (mode == StockerMode.POOL_OR_CRAFT || mode == StockerMode.CRAFT_ONLY) {
             val liveNeed: (() -> Int)? = if (!confirmed) {
-                { keepAmount - countStock(null) - pendingCraftCount }
+                { keepAmount - liveStock() - pendingCraftCount }
             } else null
             issueCraft(need, liveNeed)
         }
