@@ -102,4 +102,19 @@ class SchedulerStaggerTest {
         // A still runs on tick 1, so B takes the even ticks instead of sharing A's.
         assertEquals(listOf(2L, 4L, 6L, 8L), bTicks)
     }
+
+    @Test
+    fun startInsideATickAfterADeferralUsesTheOverdueTasksOwnPhase() {
+        val scheduler = SchedulerImpl()
+        scheduler.initialize(0L)
+        val aTicks = mutableListOf<Long>()
+        val bTicks = mutableListOf<Long>()
+        scheduler.runOnce(2) { scheduler.addStaggered(2) { bTicks += scheduler.currentTick } }
+        scheduler.addStaggered(2) { aTicks += scheduler.currentTick }
+        // Tick 1 has no budget, A runs late on tick 2 and then back on its odd ticks.
+        scheduler.tick(1L, tickDeadlineNs = 0L)
+        for (t in 2L..9L) scheduler.tick(t)
+        assertEquals(listOf(2L, 3L, 5L, 7L, 9L), aTicks)
+        assertEquals(listOf(4L, 6L, 8L), bTicks)
+    }
 }

@@ -420,25 +420,41 @@ class StockerBuilder(
         if (!craftBackoff.ready(now)) return
         waitingOnCpus?.let { cpus ->
             val stale = now - waitingSince !in 0 until BUSY_REPLAN_TICKS
-            if (!stale && !CraftingHelper.anyIdle(level, cpus)) {
+            if (!stale && !CraftingHelper.anyIdle(level, snapshot, cpus)) {
                 reportCraftFailure(CraftingHelper.ALL_CPUS_BUSY, now)
                 return
             }
             waitingOnCpus = null
         }
-        if (!CraftingHelper.anyCpuCouldStart(level, snapshot)) {
-            reportCraftFailure(CraftingHelper.ALL_CPUS_BUSY, now)
-            return
+        when (CraftingHelper.cpuAvailability(level, snapshot)) {
+            CraftingHelper.CpuAvailability.IDLE -> {}
+            CraftingHelper.CpuAvailability.ALL_BUSY -> {
+                reportCraftFailure(CraftingHelper.ALL_CPUS_BUSY, now)
+                return
+            }
+            CraftingHelper.CpuAvailability.NONE_FORMED -> {
+                craftBackoff.onFailure(now, intervalTicks)
+                reportCraftFailure(CraftingHelper.noFormedCpuReason(snapshot), now)
+                return
+            }
         }
 
         CraftingHelper.currentPendingJob = null
-        val result = CraftingHelper.craft(
-            output.itemId, batch, level, snapshot,
-            componentsPatch = output.componentsPatch ?: net.minecraft.core.component.DataComponentPatch.EMPTY,
-            cache = engine.inventoryCache,
-            processingHandlers = engine.processingHandlers.takeIf { it.isNotEmpty() },
-            callerScheduler = engine.scheduler,
-        )
+        val result = try {
+            CraftingHelper.craft(
+                output.itemId, batch, level, snapshot,
+                componentsPatch = output.componentsPatch ?: net.minecraft.core.component.DataComponentPatch.EMPTY,
+                cache = engine.inventoryCache,
+                processingHandlers = engine.processingHandlers.takeIf { it.isNotEmpty() },
+                callerScheduler = engine.scheduler,
+            )
+        } catch (e: Exception) {
+            // A modded recipe that throws while planning. The preset logs it, the backoff
+            // keeps it from being planned (and thrown) again on every run.
+            CraftingHelper.currentPendingJob = null
+            craftBackoff.onFailure(now, intervalTicks)
+            throw e
+        }
         val pending = CraftingHelper.currentPendingJob
         CraftingHelper.currentPendingJob = null
 

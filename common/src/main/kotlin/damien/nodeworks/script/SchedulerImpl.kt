@@ -225,13 +225,15 @@ class SchedulerImpl(
         if (interval <= 1) return 0
         val period = interval.toLong()
         val next = currentTick + 1
-        // A task that is due runs on this tick if one is under way (it may not have had
-        // its turn yet), else on the next one.
+        // A task with a first-run tick keeps that phase even when it runs late (see
+        // [nextRunAfter]), so its phase is its nextRun. One without takes the tick it
+        // first runs on: this one if a tick is under way (it may not have had its turn
+        // yet), else the next.
         val dueTick = if (ticking) currentTick else next
         val loads = HashMap<Long, Int>()
         for (task in tasks) {
             if (!task.repeating || task.interval != interval) continue
-            val runsAt = if (task.nextRun <= currentTick) dueTick else task.nextRun
+            val runsAt = if (task.nextRun > 0L) task.nextRun else dueTick
             loads.merge(Math.floorMod(runsAt, period), 1, Int::plus)
         }
         var best = 0

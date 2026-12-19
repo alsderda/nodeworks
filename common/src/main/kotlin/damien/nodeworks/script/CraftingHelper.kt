@@ -129,10 +129,16 @@ object CraftingHelper {
     var lastBusyFittingCpus: List<BlockPos> = emptyList()
         private set
 
-    /** Whether any CPU at [positions] is formed and idle. Cheap, builds no craft tree. */
-    fun anyIdle(level: ServerLevel, positions: List<BlockPos>): Boolean = positions.any { pos ->
-        val cpu = level.getBlockEntity(pos) as? CraftingCoreBlockEntity
-        cpu != null && cpu.isFormed && cpu.scheduler.isIdle
+    /** Whether any CPU at [positions] that is still on [snapshot]'s network is formed and
+     *  idle. Cheap, builds no craft tree. Positions off the network or in unloaded chunks
+     *  don't count, and are never looked up, since that would load their chunk. */
+    fun anyIdle(level: ServerLevel, snapshot: NetworkSnapshot, positions: List<BlockPos>): Boolean {
+        val onNetwork = snapshot.cpus.mapTo(HashSet()) { it.pos }
+        return positions.any { pos ->
+            if (pos !in onNetwork || !level.isLoaded(pos)) return@any false
+            val cpu = level.getBlockEntity(pos) as? CraftingCoreBlockEntity
+            cpu != null && cpu.isFormed && cpu.scheduler.isIdle
+        }
     }
 
     /** Last-craft error reason, player-facing. */
@@ -283,21 +289,28 @@ object CraftingHelper {
     /** Message [selectFeasibleCpu] gives when every CPU that fits the craft is busy. */
     const val ALL_CPUS_BUSY = "All Crafting CPUs that can fit this craft are busy. Wait for one to finish or add more CPUs."
 
-    /** False only when the network has formed CPUs and every one of them is busy, so no
-     *  craft could start right now whatever its tree. Cheap: it reads each CPU's live
-     *  scheduler state and builds no craft tree. Callers that retry on their own (the
-     *  stocker) check this first to skip planning a craft that can't start anyway. With no
-     *  formed CPU at all it returns true, so [craft] reports that the usual way. */
-    fun anyCpuCouldStart(level: ServerLevel, snapshot: NetworkSnapshot): Boolean {
+    /** Whether a craft on [snapshot]'s network could start right now, whatever its tree. */
+    enum class CpuAvailability { IDLE, ALL_BUSY, NONE_FORMED }
+
+    /** Cheap check before planning: it reads each CPU's live scheduler state and builds
+     *  no craft tree. Callers that retry on their own (the stocker) use it to skip
+     *  planning a craft that can't start anyway. CPUs in unloaded chunks don't count. */
+    fun cpuAvailability(level: ServerLevel, snapshot: NetworkSnapshot): CpuAvailability {
         var anyFormed = false
         for (cpuSnap in snapshot.cpus) {
+            if (!level.isLoaded(cpuSnap.pos)) continue
             val cpu = level.getBlockEntity(cpuSnap.pos) as? CraftingCoreBlockEntity ?: continue
             if (!cpu.isFormed) continue
             anyFormed = true
-            if (cpu.scheduler.isIdle) return true
+            if (cpu.scheduler.isIdle) return CpuAvailability.IDLE
         }
-        return !anyFormed
+        return if (anyFormed) CpuAvailability.ALL_BUSY else CpuAvailability.NONE_FORMED
     }
+
+    /** Message for [CpuAvailability.NONE_FORMED]. */
+    fun noFormedCpuReason(snapshot: NetworkSnapshot): String =
+        if (snapshot.cpus.isEmpty()) "No Crafting CPU on the network."
+        else "No formed Crafting CPU on the network. A CPU needs at least one Buffer block."
 
     // =====================================================================
     // CPU selection, feasibility-aware across the entire network

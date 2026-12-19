@@ -24,8 +24,9 @@ import java.lang.ref.WeakReference
  *
  * A recipe's `matches` may also look at the world (saved map data, a mod's progression
  * gate), so a remembered match is checked again with that one recipe before it is used,
- * which costs one recipe test instead of thousands, and a remembered miss only lasts
- * [MISS_TTL_TICKS].
+ * which costs one recipe test instead of thousands. A remembered miss only lasts
+ * [MISS_TTL_TICKS], and a match [HIT_TTL_TICKS]: a recipe the world unlocks may outrank
+ * the remembered one for the same grid while that one still matches.
  */
 object CraftingRecipeCache {
 
@@ -35,6 +36,9 @@ object CraftingRecipeCache {
      *  cover every lookup of one plan, short enough that a recipe a world change unlocks
      *  is picked up soon. */
     private const val MISS_TTL_TICKS = 100L
+
+    /** How long a match is trusted before the full lookup runs again, 1 min at 20 tps. */
+    private const val HIT_TTL_TICKS = 1200L
 
     /** A lookup result: the recipe, or null for a miss, remembered at game tick [at]. */
     private class Entry(val holder: RecipeHolder<CraftingRecipe>?, val at: Long)
@@ -64,9 +68,10 @@ object CraftingRecipeCache {
         val cached = entries[key]
         if (cached != null) {
             val holder = cached.holder
+            val age = now - cached.at
             if (holder != null) {
-                if (holder.value().matches(input, level)) return holder
-            } else if (now - cached.at in 0 until MISS_TTL_TICKS) {
+                if (age in 0 until HIT_TTL_TICKS && holder.value().matches(input, level)) return holder
+            } else if (age in 0 until MISS_TTL_TICKS) {
                 return null
             }
         }
