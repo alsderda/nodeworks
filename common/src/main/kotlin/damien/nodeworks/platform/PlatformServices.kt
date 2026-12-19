@@ -313,10 +313,15 @@ interface StorageService {
     /** [countStacksByPredicate] for stacks of one of [items] only. A caller that knows
      *  which items it counts (a stocker keeping one item) passes them, and a backend
      *  with an index by item (AE2) looks at those items' entries alone instead of
-     *  testing every type the storage holds. [filter] still decides each stack. */
+     *  testing every type the storage holds. [filter] still decides each stack.
+     *
+     *  [maxAgeTicks] above 0 lets a backend answer from a copy of the storage's
+     *  contents up to that many ticks old (see [damien.nodeworks.script.ServerSafetySettings.exactStockerCounts]).
+     *  A backend without such a copy counts live. */
     fun countStacksOfItems(
         storage: ItemStorageHandle,
         items: Set<net.minecraft.world.item.Item>,
+        maxAgeTicks: Long = 0L,
         filter: (ItemStack) -> Boolean,
     ): Long = countStacksByPredicate(storage) { it.item in items && filter(it) }
 

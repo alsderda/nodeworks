@@ -127,6 +127,19 @@ data class ServerSafetySettings(
      *  slow enough that even [maxItemsMovedPerTickPerNetwork] items take too long. */
     val maxItemMoveMsPerTickPerNetwork: Long = 10,
 
+    /** Whether stockers count their stock live on every run. When false, a stocker
+     *  keeping exact items (every `:ensure` and `:craft`) in an ME network reads a
+     *  copy of that network's inventory up to [stockerCountMaxAgeTicks] old, shared
+     *  by every stocker on it, so the ME system rebuilds its inventory view once per
+     *  that many ticks instead of on every tick a stocker runs. Nodeworks' own moves
+     *  and crafts update the copy at once, only outside changes (players, other mods)
+     *  show up late. Other storages are always counted live. */
+    val exactStockerCounts: Boolean = true,
+
+    /** How old, in ticks, the shared inventory copy may get when [exactStockerCounts]
+     *  is off. */
+    val stockerCountMaxAgeTicks: Int = 20,
+
     /** Max simultaneously-registered callbacks per kind, per engine. Each kind
      *  (scheduler tasks, redstone handlers, observer handlers, processing
      *  handlers, presets) has its own counter. The 257th `scheduler:tick(...)`

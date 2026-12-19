@@ -31,6 +31,8 @@ object NodeworksServerConfig {
     val MAX_ITEMS_MOVED_PER_TICK_PER_NETWORK: ModConfigSpec.IntValue
     val MAX_ITEMS_PER_PRESET_RUN: ModConfigSpec.IntValue
     val MAX_ITEM_MOVE_MS_PER_TICK_PER_NETWORK: ModConfigSpec.IntValue
+    val EXACT_STOCKER_COUNTS: ModConfigSpec.BooleanValue
+    val STOCKER_COUNT_MAX_AGE_TICKS: ModConfigSpec.IntValue
     val MAX_CALLBACKS_PER_KIND: ModConfigSpec.IntValue
     val MULTI_HANDLER_MAX_SETS: ModConfigSpec.IntValue
     val ENABLED_MODULES: ModConfigSpec.ConfigValue<List<String>>
@@ -289,6 +291,33 @@ object NodeworksServerConfig {
                 50,
             )
 
+        EXACT_STOCKER_COUNTS = builder
+            .comment(
+                " Whether stockers count their stock live on every run. Set to false on big",
+                " servers to let stockers keeping exact items (every ensure and craft) in an ME",
+                " network share a copy of its inventory up to stockerCountMaxAgeTicks old, so the",
+                " ME system rebuilds its inventory view once per that many ticks instead of on",
+                " every tick a stocker runs. Nodeworks' own moves and crafts update the copy at",
+                " once, only outside changes (players, other mods) show up late. Other storages",
+                " are always counted live."
+            )
+            .define(
+                "exactStockerCounts",
+                ServerSafetySettings.Defaults.exactStockerCounts,
+            )
+
+        STOCKER_COUNT_MAX_AGE_TICKS = builder
+            .comment(
+                " How old, in ticks, the shared inventory copy may get when exactStockerCounts",
+                " is false. 20 ticks is one second."
+            )
+            .defineInRange(
+                "stockerCountMaxAgeTicks",
+                ServerSafetySettings.Defaults.stockerCountMaxAgeTicks,
+                1,
+                1200,
+            )
+
         builder.pop()
         builder.push("engine")
 
@@ -472,6 +501,8 @@ object NodeworksServerConfig {
         maxItemsMovedPerTickPerNetwork = MAX_ITEMS_MOVED_PER_TICK_PER_NETWORK.get().toLong(),
         maxItemsPerPresetRun = MAX_ITEMS_PER_PRESET_RUN.get().toLong(),
         maxItemMoveMsPerTickPerNetwork = MAX_ITEM_MOVE_MS_PER_TICK_PER_NETWORK.get().toLong(),
+        exactStockerCounts = EXACT_STOCKER_COUNTS.get(),
+        stockerCountMaxAgeTicks = STOCKER_COUNT_MAX_AGE_TICKS.get(),
         maxCallbacksPerKind = MAX_CALLBACKS_PER_KIND.get(),
         multiHandlerMaxSets = MULTI_HANDLER_MAX_SETS.get(),
         enabledModules = ENABLED_MODULES.get().toSet(),

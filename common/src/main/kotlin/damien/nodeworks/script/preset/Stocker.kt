@@ -112,6 +112,11 @@ class StockerBuilder(
      *  from "need" so we don't spam the CPU with redundant plans while one is in flight. */
     private var pendingCraftCount: Int = 0
 
+    /** Set when a craft finishes, so the next count is live even with exact stocker
+     *  counts off: the finished batch leaves [pendingCraftCount] at once, and an aged
+     *  count that doesn't show its output yet would order the same batch again. */
+    private var countLiveNext: Boolean = false
+
     /** Last planning-failure reason logged in verbose mode and the game tick
      *  it was logged on, so a stuck stocker logs the same reason only on
      *  change or after a quiet period instead of every tick. */
@@ -222,16 +227,22 @@ class StockerBuilder(
         //    rule counts only its variant. When the filter names exact items (always the
         //    case for `:ensure` and `:craft`), only those items' entries are counted, so a
         //    big ME network isn't walked type by type for every stocker on every run.
+        //    With exact stocker counts off (server config), an ME network may answer from
+        //    a shared copy a few ticks old.
         val countItems = rules.exactItems()
+        val policy = damien.nodeworks.script.ServerPolicy.current
+        val countAge = if (policy.exactStockerCounts || countLiveNext) 0L
+            else policy.stockerCountMaxAgeTicks.toLong().coerceAtLeast(0L)
+        countLiveNext = false
         val current = when (targetRef) {
-            is CardRef.Pool -> NetworkStorageHelper.countItemsInt(level, snapshot, stackPred, items = countItems)
+            is CardRef.Pool -> NetworkStorageHelper.countItemsInt(level, snapshot, stackPred, items = countItems, maxAgeTicks = countAge)
             is CardRef.Channel -> NetworkStorageHelper.countItemsInt(
-                level, snapshot, stackPred, damien.nodeworks.network.ChannelFilter.Color(targetRef.color), countItems,
+                level, snapshot, stackPred, damien.nodeworks.network.ChannelFilter.Color(targetRef.color), countItems, countAge,
             )
             is CardRef.Named -> {
                 val card = resolvedTarget as? ResolvedRef.Card ?: return
                 val storage = CardStorage.forCard(level, card.snapshot, card.faceOverride) ?: return
-                val count = if (countItems != null) PlatformServices.storage.countStacksOfItems(storage, countItems, stackPred)
+                val count = if (countItems != null) PlatformServices.storage.countStacksOfItems(storage, countItems, countAge, stackPred)
                     else PlatformServices.storage.countStacksByPredicate(storage, stackPred)
                 count.coerceIn(0L, Int.MAX_VALUE.toLong()).toInt()
             }
@@ -484,6 +495,7 @@ class StockerBuilder(
         // failed plan, or the stocker would submit it again on every run.
         val decrement: (Boolean) -> Unit = { success ->
             pendingCraftCount = (pendingCraftCount - batch).coerceAtLeast(0)
+            countLiveNext = true
             if (success) craftBackoff.reset()
             else craftBackoff.onFailure(engine.level.gameTime, intervalTicks)
         }

@@ -188,6 +188,18 @@ from sources still runs every interval.
 Missing ingredients and busy CPUs are silent by default, since a stocker
 expects them. Add `:verbose()` to see them in the terminal log.
 
+### Counting stock on big servers
+
+A stocker counts its stock live on every run. On a big ME network that means AE2
+rebuilds its view of the whole inventory on every tick some stocker runs. Server
+owners can turn `exactStockerCounts` off in the Nodeworks server config. Then
+stockers that keep exact items (no tags, wildcards or regex in `:filter`) in an
+ME network share a copy of its inventory that is up to `stockerCountMaxAgeTicks`
+old (default 20, one second). What Nodeworks itself moves into or out of that
+network shows in the copy at once. Changes made by players, machines or other
+mods show up when the copy is next refreshed, so a stocker may start a craft up
+to that long after the stock dropped. Other storages are always counted live.
+
 ## Example: arrow dispenser with fallback crafting
 
 <LuaCode>
