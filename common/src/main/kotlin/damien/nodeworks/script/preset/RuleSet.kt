@@ -53,9 +53,9 @@ internal class RuleSet {
      *  (a plain id or an id with components, optionally `$item:`), else null. Counting
      *  can then look at those items alone. Deny rules don't widen it, they are still
      *  applied by [matchesStack] on each stack. */
-    fun exactItems(registries: HolderLookup.Provider): Set<net.minecraft.world.item.Item>? {
+    fun exactItems(): Set<net.minecraft.world.item.Item>? {
         exactItemsCache?.let { (rules, items) -> if (rules == allow) return items }
-        val items = computeExactItems(registries)
+        val items = computeExactItems()
         exactItemsCache = ArrayList(allow) to items
         return items
     }
@@ -64,18 +64,38 @@ internal class RuleSet {
      *  second doesn't parse its rules again each time. Items are a static registry. */
     private var exactItemsCache: Pair<List<String>, Set<net.minecraft.world.item.Item>?>? = null
 
-    private fun computeExactItems(registries: HolderLookup.Provider): Set<net.minecraft.world.item.Item>? {
+    /** Reads each rule's shape the way [damien.nodeworks.script.FilterRule.parse] does,
+     *  but from the text alone: the component part of `id[...]` is never parsed here,
+     *  so a rule with absurdly nested component data can't overflow the stack in a
+     *  check that only wants the item. The result may name an item a rule can't
+     *  actually match (an invalid component part), never miss one, since each stack
+     *  is still tested by [matchesStack]. Null when some rule isn't one exact item. */
+    private fun computeExactItems(): Set<net.minecraft.world.item.Item>? {
         if (allow.isEmpty()) return null
         val out = HashSet<net.minecraft.world.item.Item>()
-        for (rule in allow) {
-            var parsed = damien.nodeworks.script.FilterRule.parse(rule, registries)
-            if (parsed is damien.nodeworks.script.FilterRule.Kinded) {
-                if (parsed.kind != ResourceKind.ITEM) continue
-                parsed = parsed.inner
+        rules@ for (rule in allow) {
+            var r = rule
+            // Kind sigils, as deep as the parser allows. A fluid rule matches no item.
+            var depth = 0
+            while (true) {
+                if (r.startsWith(ITEM_SIGIL)) r = r.removePrefix(ITEM_SIGIL)
+                else if (r.startsWith(FLUID_SIGIL)) continue@rules
+                else break
+                // Past the parser's limit the rule is invalid and matches nothing.
+                if (++depth > MAX_SIGIL_DEPTH) continue@rules
             }
-            val itemRule = parsed as? damien.nodeworks.script.FilterRule.Item ?: return null
+            // Everything, a tag, a regex or a namespace: not one item.
+            if (r.isEmpty() || r == "*" || r.startsWith("#") || r.endsWith(":*") ||
+                (r.startsWith("/") && r.endsWith("/") && r.length > 2)) return null
+            val bracket = r.indexOf('[')
+            val id = net.minecraft.resources.Identifier.tryParse(if (bracket >= 0) r.substring(0, bracket) else r)
+            if (id == null) {
+                // A plain id that isn't one matches no stack. An `id[...]` whose id part
+                // doesn't read the same way here is left to the full scan.
+                if (bracket >= 0) return null
+                continue
+            }
             // An id the registry doesn't know matches no stack, so it adds no item.
-            val id = net.minecraft.resources.Identifier.tryParse(itemRule.itemId) ?: continue
             val item = net.minecraft.core.registries.BuiltInRegistries.ITEM.getOptional(id).orElse(null) ?: continue
             out.add(item)
         }
@@ -100,6 +120,10 @@ internal class RuleSet {
 
     companion object {
         private const val MAX_RULES = 64
+        private const val ITEM_SIGIL = "\$item:"
+        private const val FLUID_SIGIL = "\$fluid:"
+        /** Same limit as [damien.nodeworks.script.FilterRule.parse]. */
+        private const val MAX_SIGIL_DEPTH = 4
 
         /** Rule strings from Lua call arguments starting at [startIndex]: plain strings,
          *  or tables of strings, in any mix. */

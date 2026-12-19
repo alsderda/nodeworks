@@ -222,7 +222,7 @@ class StockerBuilder(
         //    rule counts only its variant. When the filter names exact items (always the
         //    case for `:ensure` and `:craft`), only those items' entries are counted, so a
         //    big ME network isn't walked type by type for every stocker on every run.
-        val countItems = rules.exactItems(level.registryAccess())
+        val countItems = rules.exactItems()
         val current = when (targetRef) {
             is CardRef.Pool -> NetworkStorageHelper.countItemsInt(level, snapshot, stackPred, items = countItems)
             is CardRef.Channel -> NetworkStorageHelper.countItemsInt(
