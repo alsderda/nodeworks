@@ -120,6 +120,10 @@ class StockerBuilder(
     /** Runs in a row whose move time ran out before their pulls or drains, see tickOnce. */
     private var outOfMoveTimeRuns: Int = 0
 
+    /** Whether the last run was one of those. Any other run, also one that returns early
+     *  because stock is fine, breaks the row. */
+    private var lastRunOutOfMoveTime: Boolean = false
+
     /** Last planning-failure reason logged in verbose mode and the game tick
      *  it was logged on, so a stuck stocker logs the same reason only on
      *  change or after a quiet period instead of every tick. */
@@ -220,6 +224,9 @@ class StockerBuilder(
     }
 
     override fun tickOnce() {
+        // A row of out-of-move-time runs only counts while unbroken.
+        if (!lastRunOutOfMoveTime) outOfMoveTimeRuns = 0
+        lastRunOutOfMoveTime = false
         val snapshot = lastSnapshotSeen ?: return
         val level = engine.level
         stackPred = rules.stackPredicate(level.registryAccess())
@@ -331,8 +338,8 @@ class StockerBuilder(
         //     moved. Don't craft for it this run. After a few such runs in a row craft anyway,
         //     so a stocker whose counting always takes that long isn't stuck for good.
         if ((pulls || drains) && !moveTimeLeft()) {
+            lastRunOutOfMoveTime = true
             if (++outOfMoveTimeRuns < MAX_OUT_OF_MOVE_TIME_RUNS) return
-        } else {
             outOfMoveTimeRuns = 0
         }
 

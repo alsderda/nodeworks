@@ -50,8 +50,15 @@ object CraftingRecipeCache {
 
     private var refreshTick = Long.MIN_VALUE
 
-    /** Expired matches waiting for a refresh, with the tick their grid was last asked for. */
-    private val owed = HashMap<Key, Long>()
+    /** An expired match waiting for a refresh: when it started waiting (its place in the
+     *  queue) and when its grid was last asked for (to drop grids no longer in use). */
+    private class Owed(val since: Long, var lastAsked: Long)
+
+    private val owed = HashMap<Key, Owed>()
+
+    /** At most this tick's [REFRESHES_PER_TICK] longest-waiting matches may refresh: the
+     *  newest wait start among them. */
+    private var refreshCutoff = Long.MAX_VALUE
 
     /** How long an owed turn waits for its grid to be asked for again, 6 min at 20 tps. */
     private const val OWED_TTL_TICKS = 6 * HIT_TTL_TICKS
@@ -98,21 +105,25 @@ object CraftingRecipeCache {
                         // ever asked for again that lookup is a full one.
                         val lapse = owed.entries.iterator()
                         while (lapse.hasNext()) {
-                            val (k, t) = lapse.next()
-                            if (now - t in 0 until OWED_TTL_TICKS && entries.containsKey(k)) continue
+                            val (k, o) = lapse.next()
+                            if (now - o.lastAsked in 0 until OWED_TTL_TICKS && entries.containsKey(k)) continue
                             entries.remove(k)
                             lapse.remove()
                         }
+                        // Longest waiting first, whatever order the grids are asked for in:
+                        // a plan always asking for the same grids first can't keep them
+                        // ahead of the rest.
+                        refreshCutoff = owed.values.map { it.since }.sorted()
+                            .getOrNull(REFRESHES_PER_TICK - 1) ?: Long.MAX_VALUE
                     }
-                    // Others are owed a refresh first: queue up and use the remembered
-                    // recipe for now. The tick is when the grid was last asked for, so a
-                    // grid still in use keeps its place however long the queue takes.
-                    if (owed.isNotEmpty() && key !in owed) {
-                        owed[key] = now
-                        return holder
-                    }
-                    if (refreshesLeft <= 0) {
-                        owed[key] = now
+                    val waiting = owed[key]
+                    if (waiting != null) waiting.lastAsked = now
+                    // Not among the longest waiting, or out of refreshes: queue up (keeping
+                    // its place if already queued) and use the remembered recipe for now.
+                    val mayRefresh = refreshesLeft > 0 &&
+                        (owed.isEmpty() || (waiting != null && waiting.since <= refreshCutoff))
+                    if (!mayRefresh) {
+                        if (waiting == null) owed[key] = Owed(now, now)
                         return holder
                     }
                     refreshesLeft--
@@ -132,6 +143,7 @@ object CraftingRecipeCache {
     fun clear() {
         entries.clear()
         owed.clear()
+        refreshCutoff = Long.MAX_VALUE
         owner = null
     }
 }
