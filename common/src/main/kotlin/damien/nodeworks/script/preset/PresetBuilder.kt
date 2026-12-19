@@ -66,6 +66,9 @@ abstract class PresetBuilder<TSelf : PresetBuilder<TSelf>>(
         return moved
     }
 
+    /** Whether this run still has time to move, see [capped]. */
+    protected fun moveTimeLeft(): Boolean = runDeadline - System.nanoTime() > 0L
+
     /** [capped] for fluids, in millibuckets. Shares the run's deadline with the items. */
     protected fun cappedFluid(maxMb: Long, move: (Long) -> Long): Long {
         val allowed = minOf(maxMb, runFluidLeft)

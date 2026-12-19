@@ -30,8 +30,8 @@ import java.lang.ref.WeakReference
  * together expire together, so at most [REFRESHES_PER_TICK] of those that still match
  * are looked up again per tick, the rest stay in use until a later tick. One that
  * missed its turn is owed one, and while any are owed only they are refreshed, so a
- * match always looked up after others still gets its turn. A turn owed for longer than
- * [OWED_TTL_TICKS] drops its match, so the grid's next lookup is a full one.
+ * match always looked up after others still gets its turn. A grid not asked for within
+ * [OWED_TTL_TICKS] gives up its turn and its match, so the next lookup is a full one.
  */
 object CraftingRecipeCache {
 
@@ -50,11 +50,11 @@ object CraftingRecipeCache {
 
     private var refreshTick = Long.MIN_VALUE
 
-    /** Expired matches that ran out of refreshes, with the tick they first did. */
+    /** Expired matches waiting for a refresh, with the tick their grid was last asked for. */
     private val owed = HashMap<Key, Long>()
 
-    /** How long an owed turn waits for its grid to be looked up again. */
-    private const val OWED_TTL_TICKS = 2 * HIT_TTL_TICKS
+    /** How long an owed turn waits for its grid to be asked for again, 6 min at 20 tps. */
+    private const val OWED_TTL_TICKS = 6 * HIT_TTL_TICKS
     private var refreshesLeft = 0
 
     /** A lookup result: the recipe, or null for a miss, remembered at game tick [at]. */
@@ -93,9 +93,9 @@ object CraftingRecipeCache {
                     if (refreshTick != now) {
                         refreshTick = now
                         refreshesLeft = REFRESHES_PER_TICK
-                        // A turn owed too long gives up its remembered match instead, so
-                        // its grid gets a full lookup whenever it is next asked for, and a
-                        // grid that is no longer asked for stops holding the others up.
+                        // A grid not asked for in a long time gives up its turn and its
+                        // remembered match, so it stops holding the others up, and if it is
+                        // ever asked for again that lookup is a full one.
                         val lapse = owed.entries.iterator()
                         while (lapse.hasNext()) {
                             val (k, t) = lapse.next()
@@ -105,13 +105,14 @@ object CraftingRecipeCache {
                         }
                     }
                     // Others are owed a refresh first: queue up and use the remembered
-                    // recipe for now.
+                    // recipe for now. The tick is when the grid was last asked for, so a
+                    // grid still in use keeps its place however long the queue takes.
                     if (owed.isNotEmpty() && key !in owed) {
-                        owed.putIfAbsent(key, now)
+                        owed[key] = now
                         return holder
                     }
                     if (refreshesLeft <= 0) {
-                        owed.putIfAbsent(key, now)
+                        owed[key] = now
                         return holder
                     }
                     refreshesLeft--

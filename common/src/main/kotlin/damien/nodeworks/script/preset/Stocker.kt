@@ -117,6 +117,9 @@ class StockerBuilder(
      *  count that doesn't show its output yet would order the same batch again. */
     private var countLiveNext: Boolean = false
 
+    /** Runs in a row whose move time ran out before their pulls or drains, see tickOnce. */
+    private var outOfMoveTimeRuns: Int = 0
+
     /** Last planning-failure reason logged in verbose mode and the game tick
      *  it was logged on, so a stuck stocker logs the same reason only on
      *  change or after a quiet period instead of every tick. */
@@ -323,6 +326,16 @@ class StockerBuilder(
             if (need <= 0) return
         }
 
+        // 2c. Out of move time (counting a huge storage can use it up): the pulls or drains
+        //     above may have been cut short, so the shortage may be stock that's still to be
+        //     moved. Don't craft for it this run. After a few such runs in a row craft anyway,
+        //     so a stocker whose counting always takes that long isn't stuck for good.
+        if ((pulls || drains) && !moveTimeLeft()) {
+            if (++outOfMoveTimeRuns < MAX_OUT_OF_MOVE_TIME_RUNS) return
+        } else {
+            outOfMoveTimeRuns = 0
+        }
+
         // 3. Crafting phase (POOL_OR_CRAFT / CRAFT_ONLY).
         //    Unconfirmed here means nothing moved yet (pulls and drains confirm first).
         if (mode == StockerMode.POOL_OR_CRAFT || mode == StockerMode.CRAFT_ONLY) {
@@ -484,6 +497,9 @@ class StockerBuilder(
      *  stocker that can't craft doesn't pay for it on every run: with every CPU busy it
      *  skips planning, and after a failed plan it waits out [craftBackoff]. */
     private fun issueCraft(staleNeed: Int, liveNeed: (() -> Int)? = null) {
+        var confirmed: Int? = null
+        /** The shortage counted live (once) if the stale count came from an older copy. */
+        fun confirmNeed(): Int = confirmed ?: (liveNeed?.invoke() ?: staleNeed).also { confirmed = it }
         val snapshot = lastSnapshotSeen ?: return
         val output = craftTarget ?: return
         if ((if (batchSize > 0) batchSize else staleNeed) <= 0) return
@@ -506,6 +522,9 @@ class StockerBuilder(
                 return
             }
             CraftingHelper.CpuAvailability.NONE_FORMED -> {
+                // Only a real shortage counts as a failed craft: one seen in an older copy
+                // could otherwise hold the stocker back after a CPU forms.
+                if (confirmNeed() <= 0) return
                 craftBackoff.onFailure(now, intervalTicks)
                 reportCraftFailure(CraftingHelper.noFormedCpuReason(snapshot), now)
                 return
@@ -514,7 +533,7 @@ class StockerBuilder(
 
         // Checked last, after the cheap reasons not to craft, so a stocker that can't
         // craft anyway doesn't pay for a live count on every run.
-        val need = if (liveNeed != null) liveNeed() else staleNeed
+        val need = confirmNeed()
         if (need <= 0) return
         val batch = if (batchSize > 0) batchSize else need
 
@@ -635,5 +654,8 @@ class StockerBuilder(
         /** How long a stocker waits on the CPUs that fit its craft before planning again
          *  regardless, 30 s at 20 tps. */
         private const val BUSY_REPLAN_TICKS = 600L
+
+        /** Runs in a row that may skip crafting because move time ran out, see tickOnce. */
+        private const val MAX_OUT_OF_MOVE_TIME_RUNS = 3
     }
 }

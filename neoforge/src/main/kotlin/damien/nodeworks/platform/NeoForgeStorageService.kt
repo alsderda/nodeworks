@@ -55,7 +55,10 @@ class NeoForgeStorageService : StorageService {
     ): Long {
         val handle = storage as NeoForgeItemStorageHandle
         val key = handle.agedKey
-        if (maxAgeTicks == null || key == null || damien.nodeworks.script.ServerPolicy.current.exactStockerCountsOtherStorages) {
+        // A storage with no block entity (a composter's output) can't be told apart from
+        // a block that replaced it, so it is always counted live.
+        if (maxAgeTicks == null || key == null || handle.blockEntity == null ||
+            damien.nodeworks.script.ServerPolicy.current.exactStockerCountsOtherStorages) {
             return countStacksByPredicate(storage) { it.item in items && filter(it) }
         }
         val copy = agedCopy(handle, key, maxAgeTicks.coerceAtLeast(0L))
@@ -86,7 +89,7 @@ class NeoForgeStorageService : StorageService {
         val now = PlatformServices.modState.tickCount
         sweepAgedCopies(now)
         agedCopies[key]?.let { copy ->
-            val sameBlock = copy.blockEntity == null || copy.blockEntity.get() === handle.blockEntity
+            val sameBlock = copy.blockEntity?.get() === handle.blockEntity
             if (sameBlock && now - copy.tick in 0..maxAge) {
                 if (maxAge > copy.maxAge) copy.maxAge = maxAge
                 // Every reuse counts as aged, also one made earlier this tick: Nodeworks'
