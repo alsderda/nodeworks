@@ -54,6 +54,17 @@ internal class RuleSet {
      *  can then look at those items alone. Deny rules don't widen it, they are still
      *  applied by [matchesStack] on each stack. */
     fun exactItems(registries: HolderLookup.Provider): Set<net.minecraft.world.item.Item>? {
+        exactItemsCache?.let { (rules, items) -> if (rules == allow) return items }
+        val items = computeExactItems(registries)
+        exactItemsCache = ArrayList(allow) to items
+        return items
+    }
+
+    /** [exactItems] for the allow list it was worked out for, so a preset running every
+     *  second doesn't parse its rules again each time. Items are a static registry. */
+    private var exactItemsCache: Pair<List<String>, Set<net.minecraft.world.item.Item>?>? = null
+
+    private fun computeExactItems(registries: HolderLookup.Provider): Set<net.minecraft.world.item.Item>? {
         if (allow.isEmpty()) return null
         val out = HashSet<net.minecraft.world.item.Item>()
         for (rule in allow) {

@@ -310,13 +310,24 @@ object Ae2Storage {
     fun countStacksOfItems(h: Ae2ItemStorageHandle, items: Set<Item>, filter: (ItemStack) -> Boolean): Long {
         val snap = snapshot(h.me, h.grid)
         var total = 0L
+        // Items whose key can't be built from their default stack (a mod returning an
+        // empty or different stack there) are counted by a full walk instead.
+        var unindexed: MutableSet<Item>? = null
         for (item in items) {
-            val probe = AEItemKey.of(item) ?: continue
+            val probe = AEItemKey.of(item)
+            if (probe == null || probe.item !== item) {
+                (unindexed ?: HashSet<Item>().also { unindexed = it }).add(item)
+                continue
+            }
             for (entry in snap.findFuzzy(probe, FuzzyMode.IGNORE_ALL)) {
                 val key = entry.key as? AEItemKey ?: continue
                 if (key.item !== item || entry.longValue <= 0L) continue
                 if (filter(key.readOnlyStack)) total += entry.longValue
             }
+        }
+        val rest = unindexed
+        if (rest != null) {
+            forEachItemKey(h) { key, n -> if (key.item in rest && filter(key.readOnlyStack)) total += n }
         }
         return total
     }

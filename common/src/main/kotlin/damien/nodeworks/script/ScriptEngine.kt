@@ -250,18 +250,8 @@ class ScriptEngine(
      *  other card-NBT mutations) the player makes mid-script. Cheap on small
      *  networks, ~O(n) on connectable count, fine to run once per preset
      *  tick (presets default to 20-tick intervals = once per second). */
-    /** Server tick [refreshSnapshot] last walked the network on. */
-    private var snapshotRefreshTick = Long.MIN_VALUE
-
-    /** Walk the network again, at most once per server tick: every preset refreshes
-     *  before its run, and a script with a hundred presets would otherwise walk the
-     *  whole network a hundred times a second for the same answer. Players change cards
-     *  and blocks between ticks, so the first refresh of a tick still sees them. */
     internal fun refreshSnapshot() {
-        val tick = PlatformServices.modState.tickCount
-        if (tick == snapshotRefreshTick && networkSnapshot != null) return
         networkSnapshot = NetworkDiscovery.discoverNetwork(level, networkEntryNode)
-        snapshotRefreshTick = tick
     }
 
     /** Log an error through the terminal's log callback. Presets use this when
