@@ -127,7 +127,9 @@ data class ServerSafetySettings(
      *  slow enough that even [maxItemsMovedPerTickPerNetwork] items take too long. */
     val maxItemMoveMsPerTickPerNetwork: Long = 10,
 
-    /** Whether stockers count their stock live on every run. When false, a stocker
+    /** Only affects AE2 (ME) storage: every other storage is always counted live.
+     *
+     *  Whether stockers count their stock live on every run. When false, a stocker
      *  keeping exact items (every `:ensure` and `:craft`) in an ME network reads a
      *  copy of that network's inventory up to [stockerCountMaxAgeTicks] old, shared
      *  by every stocker on it, so the ME system rebuilds its inventory view once per
@@ -136,8 +138,8 @@ data class ServerSafetySettings(
      *  show up late. Other storages are always counted live. */
     val exactStockerCounts: Boolean = true,
 
-    /** How old, in ticks, the shared inventory copy may get when [exactStockerCounts]
-     *  is off. */
+    /** How old, in ticks, the shared ME inventory copy may get when [exactStockerCounts]
+     *  is off. Only affects AE2 (ME) storage. */
     val stockerCountMaxAgeTicks: Int = 20,
 
     /** Max simultaneously-registered callbacks per kind, per engine. Each kind

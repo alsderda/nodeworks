@@ -126,7 +126,8 @@ object Ae2Storage {
     // With exact stocker counts off, stockers read a copy of each ME inventory that may be
     // a few ticks old, shared by all of them. AE2 marks its inventory view stale every
     // tick and rebuilds it from every cell on the next read, so stockers spread over every
-    // tick would otherwise pay that rebuild on every tick.
+    // tick would otherwise pay that rebuild on every tick. Only AE2 storage keeps such a
+    // copy: every other backend ignores maxAgeTicks and counts live.
 
     /** [maxAge] is the largest age any reader asked for while this copy lived. */
     private class Aged(val counter: KeyCounter, val tick: Long, var maxAge: Long)

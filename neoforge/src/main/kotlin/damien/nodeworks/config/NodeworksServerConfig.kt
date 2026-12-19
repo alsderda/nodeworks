@@ -293,13 +293,15 @@ object NodeworksServerConfig {
 
         EXACT_STOCKER_COUNTS = builder
             .comment(
-                " Whether stockers count their stock live on every run. Set to false on big",
-                " servers to let stockers keeping exact items (every ensure and craft) in an ME",
-                " network share a copy of its inventory up to stockerCountMaxAgeTicks old, so the",
-                " ME system rebuilds its inventory view once per that many ticks instead of on",
-                " every tick a stocker runs. Nodeworks' own moves and crafts update the copy at",
-                " once, only outside changes (players, other mods) show up late. Other storages",
-                " are always counted live."
+                " Only affects Applied Energistics 2 (ME) storage. Whether stockers count the",
+                " items they keep in an ME network live on every run. Set to false on big servers",
+                " to let stockers keeping exact items (every ensure and craft) in an ME network",
+                " share a copy of its inventory up to stockerCountMaxAgeTicks old, so AE2 rebuilds",
+                " its inventory view once per that many ticks instead of on every tick a stocker",
+                " runs. Nodeworks' own moves and crafts update the copy at once, only outside",
+                " changes (players, other mods) show up late, and a stocker counts live again",
+                " before it moves or crafts anything. All other storages (chests, drawers,",
+                " Sophisticated Storage and so on) are always counted live, whatever this says."
             )
             .define(
                 "exactStockerCounts",
@@ -308,8 +310,8 @@ object NodeworksServerConfig {
 
         STOCKER_COUNT_MAX_AGE_TICKS = builder
             .comment(
-                " How old, in ticks, the shared inventory copy may get when exactStockerCounts",
-                " is false. 20 ticks is one second."
+                " Only affects Applied Energistics 2 (ME) storage. How old, in ticks, the shared",
+                " ME inventory copy may get when exactStockerCounts is false. 20 ticks is one second."
             )
             .defineInRange(
                 "stockerCountMaxAgeTicks",

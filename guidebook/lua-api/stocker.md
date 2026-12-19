@@ -190,8 +190,8 @@ expects them. Add `:verbose()` to see them in the terminal log.
 
 ### Counting stock on big servers
 
-A stocker counts its stock live on every run. On a big ME network that means AE2
-rebuilds its view of the whole inventory on every tick some stocker runs. Server
+This setting only affects Applied Energistics 2 (ME) storage. A stocker counts
+its stock live on every run. On a big ME network that means AE2 rebuilds its view of the whole inventory on every tick some stocker runs. Server
 owners can turn `exactStockerCounts` off in the Nodeworks server config. Then
 stockers that keep exact items (no tags, wildcards or regex in `:filter`) in an
 ME network share a copy of its inventory that is up to `stockerCountMaxAgeTicks`
@@ -200,7 +200,8 @@ network shows in the copy at once. Changes made by players, machines or other
 mods show up when the copy is next refreshed, so a stocker may notice a drop up
 to that long late. Before it pulls from its sources or submits a craft, the
 stock is counted again live, so nothing is moved or crafted for stock that has
-meanwhile arrived. Other storages are always counted live.
+meanwhile arrived. All other storages (chests, drawers, Sophisticated Storage
+and so on) are always counted live, whatever the setting says.
 
 ## Example: arrow dispenser with fallback crafting
 
