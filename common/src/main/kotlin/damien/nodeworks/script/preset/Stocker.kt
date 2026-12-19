@@ -231,22 +231,31 @@ class StockerBuilder(
         //    a shared copy a few ticks old.
         val countItems = rules.exactItems()
         val policy = damien.nodeworks.script.ServerPolicy.current
-        val countAge = if (policy.exactStockerCounts || countLiveNext) 0L
-            else policy.stockerCountMaxAgeTicks.toLong().coerceAtLeast(0L)
+        //    null counts live, 0 asks for a copy made this tick (after one of our crafts
+        //    finished, so the copy shows its output).
+        val countAge: Long? = when {
+            policy.exactStockerCounts -> null
+            countLiveNext -> 0L
+            else -> policy.stockerCountMaxAgeTicks.toLong().coerceAtLeast(1L)
+        }
         countLiveNext = false
-        val current = when (targetRef) {
-            is CardRef.Pool -> NetworkStorageHelper.countItemsInt(level, snapshot, stackPred, items = countItems, maxAgeTicks = countAge)
+        val pred = stackPred
+        val namedStorage = if (targetRef is CardRef.Named) {
+            val card = resolvedTarget as? ResolvedRef.Card ?: return
+            CardStorage.forCard(level, card.snapshot, card.faceOverride) ?: return
+        } else null
+        fun countStock(age: Long?): Int = when (targetRef) {
+            is CardRef.Pool -> NetworkStorageHelper.countItemsInt(level, snapshot, pred, items = countItems, maxAgeTicks = age)
             is CardRef.Channel -> NetworkStorageHelper.countItemsInt(
-                level, snapshot, stackPred, damien.nodeworks.network.ChannelFilter.Color(targetRef.color), countItems, countAge,
+                level, snapshot, pred, damien.nodeworks.network.ChannelFilter.Color(targetRef.color), countItems, age,
             )
             is CardRef.Named -> {
-                val card = resolvedTarget as? ResolvedRef.Card ?: return
-                val storage = CardStorage.forCard(level, card.snapshot, card.faceOverride) ?: return
-                val count = if (countItems != null) PlatformServices.storage.countStacksOfItems(storage, countItems, countAge, stackPred)
-                    else PlatformServices.storage.countStacksByPredicate(storage, stackPred)
+                val count = if (countItems != null) PlatformServices.storage.countStacksOfItems(namedStorage!!, countItems, age, pred)
+                    else PlatformServices.storage.countStacksByPredicate(namedStorage!!, pred)
                 count.coerceIn(0L, Int.MAX_VALUE.toLong()).toInt()
             }
         }
+        val current = countStock(countAge)
 
         var need = keepAmount - current - pendingCraftCount
         if (need <= 0) return
@@ -270,8 +279,13 @@ class StockerBuilder(
         }
 
         // 3. Crafting phase (POOL_OR_CRAFT / CRAFT_ONLY).
+        //    A shortage seen in an aged copy is counted again live right before a craft
+        //    is submitted, so stock a player or machine added meanwhile isn't crafted again.
         if (mode == StockerMode.POOL_OR_CRAFT || mode == StockerMode.CRAFT_ONLY) {
-            issueCraft(need)
+            val liveNeed: (() -> Int)? = if (countAge != null && countItems != null) {
+                { keepAmount - countStock(null) - pendingCraftCount }
+            } else null
+            issueCraft(need, liveNeed)
         }
     }
 
@@ -425,11 +439,10 @@ class StockerBuilder(
      *  Planning builds the whole craft tree, which is costly in a big modpack, so a
      *  stocker that can't craft doesn't pay for it on every run: with every CPU busy it
      *  skips planning, and after a failed plan it waits out [craftBackoff]. */
-    private fun issueCraft(need: Int) {
+    private fun issueCraft(staleNeed: Int, liveNeed: (() -> Int)? = null) {
         val snapshot = lastSnapshotSeen ?: return
         val output = craftTarget ?: return
-        val batch = if (batchSize > 0) batchSize else need
-        if (batch <= 0) return
+        if ((if (batchSize > 0) batchSize else staleNeed) <= 0) return
 
         val level = engine.level
         val now = level.gameTime
@@ -454,6 +467,12 @@ class StockerBuilder(
                 return
             }
         }
+
+        // Checked last, after the cheap reasons not to craft, so a stocker that can't
+        // craft anyway doesn't pay for a live count on every run.
+        val need = if (liveNeed != null) liveNeed() else staleNeed
+        if (need <= 0) return
+        val batch = if (batchSize > 0) batchSize else need
 
         CraftingHelper.currentPendingJob = null
         val result = try {

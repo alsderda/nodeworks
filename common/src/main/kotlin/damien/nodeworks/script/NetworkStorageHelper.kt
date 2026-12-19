@@ -75,7 +75,7 @@ object NetworkStorageHelper {
         items: Set<net.minecraft.world.item.Item>? = null,
         /** With [items]: how old a copy of a storage's contents may answer, see
          *  [PlatformServices.storage]'s countStacksOfItems. */
-        maxAgeTicks: Long = 0L,
+        maxAgeTicks: Long? = null,
     ): Long {
         var total = 0L
         val visited = HashSet<BlockPos>()
@@ -96,7 +96,7 @@ object NetworkStorageHelper {
         predicate: (net.minecraft.world.item.ItemStack) -> Boolean,
         channel: ChannelFilter = ChannelFilter.All,
         items: Set<net.minecraft.world.item.Item>? = null,
-        maxAgeTicks: Long = 0L,
+        maxAgeTicks: Long? = null,
     ): Int = countItems(level, snapshot, predicate, channel, items, maxAgeTicks)
         .coerceIn(0L, Int.MAX_VALUE.toLong()).toInt()
 

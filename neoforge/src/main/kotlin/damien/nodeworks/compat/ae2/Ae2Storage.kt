@@ -102,7 +102,12 @@ object Ae2Storage {
         if (delta == 0L) return
         // Our own moves show in the aged copy at once, so a stocker reading it sees what
         // its crafts just delivered and doesn't order the same batch again.
-        aged[me]?.counter?.add(key, delta)
+        aged[me]?.let { copy ->
+            // An expired copy is dropped rather than kept up, or a grid nobody reads aged
+            // any more would collect every key moved through it.
+            val age = PlatformServices.modState.tickCount - copy.tick
+            if (age in 0..copy.maxAge) copy.counter.add(key, delta) else aged.remove(me)
+        }
         rollTick()
         mutated.add(me)
         val snap = snapshots[me] ?: return
@@ -123,7 +128,8 @@ object Ae2Storage {
     // tick and rebuilds it from every cell on the next read, so stockers spread over every
     // tick would otherwise pay that rebuild on every tick.
 
-    private class Aged(val counter: KeyCounter, val tick: Long)
+    /** [maxAge] is the largest age any reader asked for while this copy lived. */
+    private class Aged(val counter: KeyCounter, val tick: Long, var maxAge: Long)
 
     /** Weak keys, so the copy of a grid that is gone is dropped with it. */
     private val aged = java.util.WeakHashMap<MEStorage, Aged>()
@@ -132,10 +138,16 @@ object Ae2Storage {
      *  and only read through lookups, so [noteChange] may add to it in place. */
     private fun agedSnapshot(me: MEStorage, grid: IStorageService?, maxAgeTicks: Long): KeyCounter {
         val now = PlatformServices.modState.tickCount
-        aged[me]?.let { if (now - it.tick in 0..maxAgeTicks) return it.counter }
+        val maxAge = maxAgeTicks.coerceAtLeast(0L)
+        aged[me]?.let {
+            if (now - it.tick in 0..maxAge) {
+                if (maxAge > it.maxAge) it.maxAge = maxAge
+                return it.counter
+            }
+        }
         val copy = KeyCounter()
         copy.addAll(snapshot(me, grid))
-        aged[me] = Aged(copy, now)
+        aged[me] = Aged(copy, now, maxAge)
         return copy
     }
 
@@ -347,11 +359,8 @@ object Ae2Storage {
         }
     }
 
-    fun countStacksOfItems(h: Ae2ItemStorageHandle, items: Set<Item>, maxAgeTicks: Long = 0L, filter: (ItemStack) -> Boolean): Long {
-        // A live count drops the aged copy, so whoever asked for it live (a stocker
-        // whose craft just finished) doesn't read the old copy again on its next run.
-        val snap = if (maxAgeTicks > 0L) agedSnapshot(h.me, h.grid, maxAgeTicks)
-            else snapshot(h.me, h.grid).also { aged.remove(h.me) }
+    fun countStacksOfItems(h: Ae2ItemStorageHandle, items: Set<Item>, maxAgeTicks: Long? = null, filter: (ItemStack) -> Boolean): Long {
+        val snap = if (maxAgeTicks != null) agedSnapshot(h.me, h.grid, maxAgeTicks) else snapshot(h.me, h.grid)
         var total = 0L
         // Items whose key can't be built from their default stack (a mod returning an
         // empty or different stack there) are counted by a full walk instead.
