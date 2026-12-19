@@ -27,11 +27,13 @@ import java.lang.ref.WeakReference
  * which costs one recipe test instead of thousands. A remembered miss only lasts
  * [MISS_TTL_TICKS], and a match [HIT_TTL_TICKS]: a recipe the world unlocks may outrank
  * the remembered one for the same grid while that one still matches. Matches remembered
- * together expire together, so at most [REFRESHES_PER_TICK] of those that still match
- * are looked up again per tick, the rest stay in use until a later tick. One that
- * missed its turn is owed one, and while any are owed only they are refreshed, so a
- * match always looked up after others still gets its turn. A grid not asked for within
- * [OWED_TTL_TICKS] gives up its turn and its match, so the next lookup is a full one.
+ * together expire together, so only a few of those that still match are looked up
+ * again per tick and the rest stay in use until a later tick. One that missed its turn
+ * queues up. Each tick [RESERVED_REFRESHES_PER_TICK] refreshes are kept for the
+ * longest-queued grids and [FREE_REFRESHES_PER_TICK] go to whichever ask first, so every
+ * queued grid gets its turn whatever order grids are asked in, and grids no longer asked
+ * for only hold up the kept ones. A grid not asked for within [OWED_TTL_TICKS] gives up
+ * its turn and its match, so its next lookup is a full one.
  */
 object CraftingRecipeCache {
 
@@ -45,24 +47,26 @@ object CraftingRecipeCache {
     /** How long a match is trusted before the full lookup runs again, 1 min at 20 tps. */
     private const val HIT_TTL_TICKS = 1200L
 
-    /** Full lookups per tick for expired matches that still match. */
-    private const val REFRESHES_PER_TICK = 2
+    /** Full lookups per tick for expired matches that still match: this many go to the
+     *  longest-waiting queued grids, as many again to whichever grids ask first. */
+    private const val RESERVED_REFRESHES_PER_TICK = 2
+    private const val FREE_REFRESHES_PER_TICK = 2
 
     private var refreshTick = Long.MIN_VALUE
 
-    /** An expired match waiting for a refresh: when it started waiting (its place in the
-     *  queue) and when its grid was last asked for (to drop grids no longer in use). */
-    private class Owed(val since: Long, var lastAsked: Long)
+    /** An expired match waiting for a refresh: its place in the queue ([seq], counted up)
+     *  and when its grid was last asked for (to drop grids no longer in use). */
+    private class Owed(val seq: Long, var lastAsked: Long)
 
     private val owed = HashMap<Key, Owed>()
+    private var nextSeq = 0L
 
-    /** At most this tick's [REFRESHES_PER_TICK] longest-waiting matches may refresh: the
-     *  newest wait start among them. */
-    private var refreshCutoff = Long.MAX_VALUE
+    /** This tick's longest-waiting queued grids, each sure of a refresh when asked for. */
+    private val reserved = HashSet<Key>()
+    private var freeLeft = 0
 
     /** How long an owed turn waits for its grid to be asked for again, 6 min at 20 tps. */
     private const val OWED_TTL_TICKS = 6 * HIT_TTL_TICKS
-    private var refreshesLeft = 0
 
     /** A lookup result: the recipe, or null for a miss, remembered at game tick [at]. */
     private class Entry(val holder: RecipeHolder<CraftingRecipe>?, val at: Long)
@@ -85,6 +89,7 @@ object CraftingRecipeCache {
         if (owner?.get() !== rm) {
             entries.clear()
             owed.clear()
+            reserved.clear()
             owner = WeakReference(rm)
         }
         val key = Key(level.dimension(), grid.map { if (it.isEmpty) null else Slot(it.item, it.count, it.componentsPatch) })
@@ -99,7 +104,7 @@ object CraftingRecipeCache {
                     if (age in 0 until HIT_TTL_TICKS) return holder
                     if (refreshTick != now) {
                         refreshTick = now
-                        refreshesLeft = REFRESHES_PER_TICK
+                        freeLeft = FREE_REFRESHES_PER_TICK
                         // A grid not asked for in a long time gives up its turn and its
                         // remembered match, so it stops holding the others up, and if it is
                         // ever asked for again that lookup is a full one.
@@ -110,23 +115,25 @@ object CraftingRecipeCache {
                             entries.remove(k)
                             lapse.remove()
                         }
-                        // Longest waiting first, whatever order the grids are asked for in:
-                        // a plan always asking for the same grids first can't keep them
-                        // ahead of the rest.
-                        refreshCutoff = owed.values.map { it.since }.sorted()
-                            .getOrNull(REFRESHES_PER_TICK - 1) ?: Long.MAX_VALUE
+                        // The longest waiting, by queue place, so ties can't come up and
+                        // the order grids are asked in doesn't matter: the oldest one is
+                        // refreshed whenever it is asked for.
+                        reserved.clear()
+                        owed.entries.sortedBy { it.value.seq }.take(RESERVED_REFRESHES_PER_TICK)
+                            .mapTo(reserved) { it.key }
                     }
                     val waiting = owed[key]
                     if (waiting != null) waiting.lastAsked = now
-                    // Not among the longest waiting, or out of refreshes: queue up (keeping
-                    // its place if already queued) and use the remembered recipe for now.
-                    val mayRefresh = refreshesLeft > 0 &&
-                        (owed.isEmpty() || (waiting != null && waiting.since <= refreshCutoff))
-                    if (!mayRefresh) {
-                        if (waiting == null) owed[key] = Owed(now, now)
-                        return holder
+                    when {
+                        reserved.remove(key) -> {}
+                        freeLeft > 0 -> freeLeft--
+                        else -> {
+                            // Queue up (keeping its place if already queued) and use the
+                            // remembered recipe for now.
+                            if (waiting == null) owed[key] = Owed(nextSeq++, now)
+                            return holder
+                        }
                     }
-                    refreshesLeft--
                 }
             } else if (age in 0 until MISS_TTL_TICKS) {
                 return null
@@ -143,7 +150,7 @@ object CraftingRecipeCache {
     fun clear() {
         entries.clear()
         owed.clear()
-        refreshCutoff = Long.MAX_VALUE
+        reserved.clear()
         owner = null
     }
 }

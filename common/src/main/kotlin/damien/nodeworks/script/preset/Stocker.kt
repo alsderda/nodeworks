@@ -315,6 +315,10 @@ class StockerBuilder(
             if (need <= 0) return
         }
 
+        // Counting isn't moving: the moves below get their full time however long the
+        // count took (a big storage, a shared copy being made).
+        restartMoveClock()
+
         // 2. Pulling phase (PULL_ONLY / POOL_ONLY / POOL_OR_CRAFT).
         if (mode != StockerMode.CRAFT_ONLY) {
             need = pullIntoTarget(snapshot, level, targetRef, filterPred, need)
@@ -333,7 +337,7 @@ class StockerBuilder(
             if (need <= 0) return
         }
 
-        // 2c. Out of move time (counting a huge storage can use it up): the pulls or drains
+        // 2c. Out of move time (the moves themselves were slow): the pulls or drains
         //     above may have been cut short, so the shortage may be stock that's still to be
         //     moved. Don't craft for it this run. After a few such runs in a row craft anyway,
         //     so a stocker whose counting always takes that long isn't stuck for good.
