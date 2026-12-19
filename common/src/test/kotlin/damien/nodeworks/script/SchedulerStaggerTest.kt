@@ -117,4 +117,29 @@ class SchedulerStaggerTest {
         assertEquals(listOf(2L, 3L, 5L, 7L, 9L), aTicks)
         assertEquals(listOf(4L, 6L, 8L), bTicks)
     }
+
+    @Test
+    fun taskCancelledEarlierInTheTickDoesNotRun() {
+        val scheduler = SchedulerImpl()
+        scheduler.initialize(0L)
+        var bRuns = 0
+        var bId = -1
+        scheduler.runOnce(1) { scheduler.cancelTaskById(bId) }
+        bId = scheduler.addStaggered(20) { bRuns++ }
+        for (t in 1L..40L) scheduler.tick(t)
+        assertEquals(0, bRuns)
+    }
+
+    @Test
+    fun plainRepeatingTasksKeepTheirIntervalAfterADeferral() {
+        val scheduler = SchedulerImpl()
+        scheduler.initialize(0L)
+        val ticks = mutableListOf<Long>()
+        scheduler.addRepeating(20) { ticks += scheduler.currentTick }
+        scheduler.tick(1L)
+        for (t in 21L..39L) scheduler.tick(t, tickDeadlineNs = 0L)
+        for (t in 40L..61L) scheduler.tick(t)
+        // Late on tick 40, then 20 ticks after that, not back on its old phase at 41.
+        assertEquals(listOf(1L, 40L, 60L), ticks)
+    }
 }

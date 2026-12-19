@@ -26,7 +26,9 @@ import java.lang.ref.WeakReference
  * gate), so a remembered match is checked again with that one recipe before it is used,
  * which costs one recipe test instead of thousands. A remembered miss only lasts
  * [MISS_TTL_TICKS], and a match [HIT_TTL_TICKS]: a recipe the world unlocks may outrank
- * the remembered one for the same grid while that one still matches.
+ * the remembered one for the same grid while that one still matches. Matches remembered
+ * together expire together, so at most [REFRESHES_PER_TICK] of those that still match
+ * are looked up again per tick, the rest stay in use until a later tick.
  */
 object CraftingRecipeCache {
 
@@ -39,6 +41,12 @@ object CraftingRecipeCache {
 
     /** How long a match is trusted before the full lookup runs again, 1 min at 20 tps. */
     private const val HIT_TTL_TICKS = 1200L
+
+    /** Full lookups per tick for expired matches that still match. */
+    private const val REFRESHES_PER_TICK = 2
+
+    private var refreshTick = Long.MIN_VALUE
+    private var refreshesLeft = 0
 
     /** A lookup result: the recipe, or null for a miss, remembered at game tick [at]. */
     private class Entry(val holder: RecipeHolder<CraftingRecipe>?, val at: Long)
@@ -70,7 +78,16 @@ object CraftingRecipeCache {
             val holder = cached.holder
             val age = now - cached.at
             if (holder != null) {
-                if (age in 0 until HIT_TTL_TICKS && holder.value().matches(input, level)) return holder
+                if (holder.value().matches(input, level)) {
+                    if (age in 0 until HIT_TTL_TICKS) return holder
+                    if (refreshTick != now) {
+                        refreshTick = now
+                        refreshesLeft = REFRESHES_PER_TICK
+                    }
+                    // Out of refreshes this tick: the remembered recipe still matches, use it.
+                    if (refreshesLeft <= 0) return holder
+                    refreshesLeft--
+                }
             } else if (age in 0 until MISS_TTL_TICKS) {
                 return null
             }

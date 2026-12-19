@@ -32,7 +32,9 @@ class SchedulerImpl(
         val callback: LuaFunction,
         val interval: Int,
         val nextRun: Long,
-        val repeating: Boolean
+        val repeating: Boolean,
+        /** Registered by [addStaggered]: keeps its phase when it runs late. */
+        val anchored: Boolean = false,
     )
 
     data class PendingJob(
@@ -58,14 +60,14 @@ class SchedulerImpl(
     var currentTick: Long = 0
         private set
 
-    /** When a repeating [task] that ran on [tickCount] runs next. A task with a first-run
-     *  tick keeps its phase: if the per-tick budget deferred it, it still runs on its own
-     *  ticks afterwards rather than taking the late tick as its new phase, so deferrals
-     *  don't pile staggered tasks onto one tick. A task that has never had one (nextRun 0,
-     *  how `scheduler:tick` / `scheduler:second` register) takes its phase from its first run. */
+    /** When a repeating [task] that ran on [tickCount] runs next. A staggered task keeps
+     *  its phase: if the per-tick budget deferred it, it still runs on its own ticks
+     *  afterwards rather than taking the late tick as its new phase, so deferrals don't
+     *  pile staggered tasks onto one tick. Other tasks (Lua `scheduler:tick` /
+     *  `scheduler:second`) run [ScheduledTask.interval] ticks after their last run. */
     private fun nextRunAfter(task: ScheduledTask, tickCount: Long): Long {
         val interval = task.interval.coerceAtLeast(1).toLong()
-        if (task.nextRun <= 0L || task.nextRun > tickCount) return tickCount + interval
+        if (!task.anchored || task.nextRun > tickCount) return tickCount + interval
         val behind = tickCount - task.nextRun
         return task.nextRun + (behind / interval + 1) * interval
     }
@@ -93,6 +95,8 @@ class SchedulerImpl(
             // sit untouched. Their nextRun is in the past so the next tick picks
             // them up again, no execution is silently skipped, just deferred.
             if (System.nanoTime() >= tickDeadlineNs) break
+            // Cancelled by a task that ran earlier this tick (a preset stopped from a callback).
+            if (tasks.none { it.id == task.id }) continue
             val outcome = runCallback("scheduler-task-${task.id}") { task.callback.call() }
             // Eviction: a callback that hit the wall-clock soft-abort gets removed
             // from [tasks] regardless of [repeating], so the bad task can't re-fire
@@ -194,6 +198,7 @@ class SchedulerImpl(
         repeating: Boolean,
         firstRunDelay: Int = 0,
         firstRunAt: Long? = null,
+        anchored: Boolean = false,
     ): Int {
         val id = nextId++
         val fn = object : ZeroArgFunction() {
@@ -203,7 +208,7 @@ class SchedulerImpl(
             }
         }
         val nextRun = firstRunAt ?: if (repeating) 0L else currentTick + firstRunDelay
-        tasks.add(ScheduledTask(id, fn, interval, nextRun, repeating))
+        tasks.add(ScheduledTask(id, fn, interval, nextRun, repeating, anchored))
         return id
     }
 
@@ -215,7 +220,7 @@ class SchedulerImpl(
     fun addStaggered(intervalTicks: Int, callback: () -> Unit): Int {
         require(intervalTicks >= 1) { "intervalTicks must be >= 1" }
         val firstRun = currentTick + 1 + leastLoadedOffset(intervalTicks)
-        return addTaskInternal(callback, interval = intervalTicks, repeating = true, firstRunAt = firstRun)
+        return addTaskInternal(callback, interval = intervalTicks, repeating = true, firstRunAt = firstRun, anchored = true)
     }
 
     /** How many ticks after the next one a new task of [interval] should first run, see
@@ -225,15 +230,14 @@ class SchedulerImpl(
         if (interval <= 1) return 0
         val period = interval.toLong()
         val next = currentTick + 1
-        // A task with a first-run tick keeps that phase even when it runs late (see
-        // [nextRunAfter]), so its phase is its nextRun. One without takes the tick it
-        // first runs on: this one if a tick is under way (it may not have had its turn
-        // yet), else the next.
+        // A staggered task keeps its phase even when it runs late (see [nextRunAfter]), so
+        // its phase is its nextRun. Any other task that is due takes the tick it runs on:
+        // this one if a tick is under way (it may not have had its turn yet), else the next.
         val dueTick = if (ticking) currentTick else next
         val loads = HashMap<Long, Int>()
         for (task in tasks) {
             if (!task.repeating || task.interval != interval) continue
-            val runsAt = if (task.nextRun > 0L) task.nextRun else dueTick
+            val runsAt = if (task.anchored || task.nextRun > currentTick) task.nextRun else dueTick
             loads.merge(Math.floorMod(runsAt, period), 1, Int::plus)
         }
         var best = 0
