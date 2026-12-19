@@ -318,7 +318,8 @@ interface StorageService {
      *  A non-null [maxAgeTicks] lets a backend answer from a copy of the storage's
      *  contents up to that many ticks old, 0 meaning a copy made this tick (see
      *  [damien.nodeworks.script.ServerSafetySettings.exactStockerCounts]). null counts
-     *  live. Only the AE2 backend keeps such a copy, every other one always counts live. */
+     *  live. The AE2 backend keeps such a copy when exactStockerCounts is off, the NeoForge
+     *  one when exactStockerCountsOtherStorages is off. */
     fun countStacksOfItems(
         storage: ItemStorageHandle,
         items: Set<net.minecraft.world.item.Item>,

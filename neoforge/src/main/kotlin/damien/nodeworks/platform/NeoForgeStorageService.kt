@@ -19,13 +19,96 @@ import net.neoforged.neoforge.transfer.transaction.TransactionContext
 
 class NeoForgeStorageService : StorageService {
 
+    // ---- aged copies (non-AE2 storage) ----
+    // With exactStockerCountsOtherStorages off, stockers keeping exact items count a chest,
+    // drawer or storage controller from a copy of its contents up to stockerCountMaxAgeTicks
+    // old, shared by all of them, instead of each walking every slot on every run. Unlike
+    // the AE2 copy, Nodeworks' own moves don't update it: they show up when it is next
+    // made. A stocker counts live again before it moves or crafts anything, so a stale copy
+    // only delays when a stocker notices a change.
+
+    data class AgedKey(
+        val dimension: net.minecraft.resources.ResourceKey<net.minecraft.world.level.Level>,
+        val pos: BlockPos,
+        val face: Direction,
+    )
+
+    /** One storage's contents: per item, each distinct variant (a count-1 copy) with its total. */
+    private class AgedCopy(
+        val byItem: Map<net.minecraft.world.item.Item, List<Pair<ItemStack, Long>>>,
+        val tick: Long,
+        val blockEntity: java.lang.ref.WeakReference<net.minecraft.world.level.block.entity.BlockEntity>?,
+        var maxAge: Long,
+    )
+
+    private val agedCopies = HashMap<AgedKey, AgedCopy>()
+    private var agedSweepTick = Long.MIN_VALUE
+    private var agedAnswerCount = 0L
+
+    override val agedAnswers: Long get() = agedAnswerCount
+
+    override fun countStacksOfItems(
+        storage: ItemStorageHandle,
+        items: Set<net.minecraft.world.item.Item>,
+        maxAgeTicks: Long?,
+        filter: (ItemStack) -> Boolean,
+    ): Long {
+        val handle = storage as NeoForgeItemStorageHandle
+        val key = handle.agedKey
+        if (maxAgeTicks == null || key == null || damien.nodeworks.script.ServerPolicy.current.exactStockerCountsOtherStorages) {
+            return countStacksByPredicate(storage) { it.item in items && filter(it) }
+        }
+        val copy = agedCopy(handle, key, maxAgeTicks.coerceAtLeast(0L))
+        var total = 0L
+        for (item in items) {
+            val variants = copy.byItem[item] ?: continue
+            for ((stack, count) in variants) if (filter(stack)) total += count
+        }
+        return total
+    }
+
+    private fun agedCopy(handle: NeoForgeItemStorageHandle, key: AgedKey, maxAge: Long): AgedCopy {
+        val now = PlatformServices.modState.tickCount
+        if (agedSweepTick != now) {
+            agedSweepTick = now
+            // A copy nobody asked for within its own age is dropped, so storages that
+            // left the network or stopped being read don't stay in memory.
+            agedCopies.values.removeIf { now - it.tick !in 0..it.maxAge }
+        }
+        agedCopies[key]?.let { copy ->
+            val sameBlock = copy.blockEntity == null || copy.blockEntity.get() === handle.blockEntity
+            if (sameBlock && now - copy.tick in 0..maxAge) {
+                if (maxAge > copy.maxAge) copy.maxAge = maxAge
+                if (copy.tick != now) agedAnswerCount++
+                return copy
+            }
+        }
+        val byItem = HashMap<net.minecraft.world.item.Item, MutableList<Pair<ItemStack, Long>>>()
+        val handler = handle.handler
+        for (slot in 0 until handler.slots) {
+            val stack = handler.getStackInSlot(slot)
+            if (stack.isEmpty) continue
+            val variants = byItem.getOrPut(stack.item) { ArrayList(1) }
+            val i = variants.indexOfFirst { ItemStack.isSameItemSameComponents(it.first, stack) }
+            if (i >= 0) variants[i] = variants[i].first to variants[i].second + stack.count
+            else variants.add(stack.copyWithCount(1) to stack.count.toLong())
+        }
+        val copy = AgedCopy(byItem, now, handle.blockEntity?.let { java.lang.ref.WeakReference(it) }, maxAge)
+        agedCopies[key] = copy
+        return copy
+    }
+
     override fun getItemStorage(level: ServerLevel, pos: BlockPos, face: Direction): ItemStorageHandle? {
         // 26.1: Capabilities.ItemHandler.BLOCK (IItemHandler) was replaced by
         //  Capabilities.Item.BLOCK (ResourceHandler<ItemResource>). The IItemHandler.of(...)
         //  adapter is NeoForge's official migration ease path, keeps existing slot-based
         //  logic intact while consuming the new resource-handler capability.
         val resourceHandler = level.getCapability(Capabilities.Item.BLOCK, pos, face) ?: return null
-        return NeoForgeItemStorageHandle(IItemHandler.of(resourceHandler), resourceHandler)
+        return NeoForgeItemStorageHandle(
+            IItemHandler.of(resourceHandler), resourceHandler,
+            agedKey = AgedKey(level.dimension(), pos.immutable(), face),
+            blockEntity = level.getBlockEntity(pos),
+        )
     }
 
     override fun moveItems(
@@ -870,6 +953,13 @@ class NeoForgeStorageService : StorageService {
 class NeoForgeItemStorageHandle(
     val handler: IItemHandler,
     val routed: ResourceHandler<ItemResource>? = null,
+    /** Where the handle came from, so stockers may share a copy of its contents (see
+     *  [NeoForgeStorageService.countStacksOfItems]). Null for handles that are only part
+     *  of a block (slot-filtered views), which are always counted live. */
+    val agedKey: NeoForgeStorageService.AgedKey? = null,
+    /** The block entity at [agedKey] when the handle was made, so a copy taken from a
+     *  block that has since been replaced is not used. */
+    val blockEntity: net.minecraft.world.level.block.entity.BlockEntity? = null,
 ) : ItemStorageHandle
 
 class NeoForgeFluidStorageHandle(val handler: IFluidHandler) : FluidStorageHandle

@@ -138,9 +138,17 @@ data class ServerSafetySettings(
      *  show up late. Other storages are always counted live. */
     val exactStockerCounts: Boolean = true,
 
-    /** How old, in ticks, the shared ME inventory copy may get when [exactStockerCounts]
-     *  is off. Only affects AE2 (ME) storage. */
+    /** How old, in ticks, a shared inventory copy may get when [exactStockerCounts]
+     *  (AE2) or [exactStockerCountsOtherStorages] (everything else) is off. */
     val stockerCountMaxAgeTicks: Int = 20,
+
+    /** Like [exactStockerCounts], for every storage that is not AE2: chests, drawers,
+     *  storage controllers. When false, stockers keeping exact items share a copy of each
+     *  such storage's contents up to [stockerCountMaxAgeTicks] old instead of each walking
+     *  every slot on every run. Unlike the AE2 copy, Nodeworks' own moves show up only
+     *  when the copy is next made. A stocker counts live again before it moves or crafts
+     *  anything, so this only delays when it notices a change. */
+    val exactStockerCountsOtherStorages: Boolean = true,
 
     /** Max simultaneously-registered callbacks per kind, per engine. Each kind
      *  (scheduler tasks, redstone handlers, observer handlers, processing

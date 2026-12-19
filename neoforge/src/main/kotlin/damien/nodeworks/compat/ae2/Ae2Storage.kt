@@ -126,8 +126,9 @@ object Ae2Storage {
     // With exact stocker counts off, stockers read a copy of each ME inventory that may be
     // a few ticks old, shared by all of them. AE2 marks its inventory view stale every
     // tick and rebuilds it from every cell on the next read, so stockers spread over every
-    // tick would otherwise pay that rebuild on every tick. Only AE2 storage keeps such a
-    // copy: every other backend ignores maxAgeTicks and counts live.
+    // tick would otherwise pay that rebuild on every tick. This copy is for AE2 storage
+    // only (exactStockerCounts); other storages have their own in NeoForgeStorageService
+    // (exactStockerCountsOtherStorages).
 
     /** [maxAge] is the largest age any reader asked for while this copy lived. */
     private class Aged(val counter: KeyCounter, val tick: Long, var maxAge: Long)
@@ -366,7 +367,10 @@ object Ae2Storage {
     }
 
     fun countStacksOfItems(h: Ae2ItemStorageHandle, items: Set<Item>, maxAgeTicks: Long? = null, filter: (ItemStack) -> Boolean): Long {
-        val snap = if (maxAgeTicks != null) agedSnapshot(h.me, h.grid, maxAgeTicks) else snapshot(h.me, h.grid)
+        // exactStockerCounts is the AE2 switch, the caller may pass an age for the sake of
+        // other storages (exactStockerCountsOtherStorages).
+        val aged = maxAgeTicks != null && !damien.nodeworks.script.ServerPolicy.current.exactStockerCounts
+        val snap = if (aged) agedSnapshot(h.me, h.grid, maxAgeTicks!!) else snapshot(h.me, h.grid)
         var total = 0L
         // Items whose key can't be built from their default stack (a mod returning an
         // empty or different stack there) are counted by a full walk instead.

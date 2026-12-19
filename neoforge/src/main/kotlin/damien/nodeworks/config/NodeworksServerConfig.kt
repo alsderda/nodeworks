@@ -33,6 +33,7 @@ object NodeworksServerConfig {
     val MAX_ITEM_MOVE_MS_PER_TICK_PER_NETWORK: ModConfigSpec.IntValue
     val EXACT_STOCKER_COUNTS: ModConfigSpec.BooleanValue
     val STOCKER_COUNT_MAX_AGE_TICKS: ModConfigSpec.IntValue
+    val EXACT_STOCKER_COUNTS_OTHER_STORAGES: ModConfigSpec.BooleanValue
     val MAX_CALLBACKS_PER_KIND: ModConfigSpec.IntValue
     val MULTI_HANDLER_MAX_SETS: ModConfigSpec.IntValue
     val ENABLED_MODULES: ModConfigSpec.ConfigValue<List<String>>
@@ -301,7 +302,7 @@ object NodeworksServerConfig {
                 " runs. Nodeworks' own moves and crafts update the copy at once, only outside",
                 " changes (players, other mods) show up late, and a stocker counts live again",
                 " before it moves or crafts anything. All other storages (chests, drawers,",
-                " Sophisticated Storage and so on) are always counted live, whatever this says."
+                " Sophisticated Storage and so on) are covered by exactStockerCountsOtherStorages."
             )
             .define(
                 "exactStockerCounts",
@@ -310,14 +311,30 @@ object NodeworksServerConfig {
 
         STOCKER_COUNT_MAX_AGE_TICKS = builder
             .comment(
-                " Only affects Applied Energistics 2 (ME) storage. How old, in ticks, the shared",
-                " ME inventory copy may get when exactStockerCounts is false. 20 ticks is one second."
+                " How old, in ticks, a shared inventory copy may get when exactStockerCounts",
+                " (AE2) or exactStockerCountsOtherStorages (everything else) is false. 20 ticks",
+                " is one second."
             )
             .defineInRange(
                 "stockerCountMaxAgeTicks",
                 ServerSafetySettings.Defaults.stockerCountMaxAgeTicks,
                 1,
                 1200,
+            )
+
+        EXACT_STOCKER_COUNTS_OTHER_STORAGES = builder
+            .comment(
+                " Like exactStockerCounts, for every storage that is NOT Applied Energistics 2:",
+                " chests, drawers, Sophisticated Storage, storage controllers and so on. Set to",
+                " false to let stockers keeping exact items (every ensure and craft) share a copy",
+                " of each such storage's contents up to stockerCountMaxAgeTicks old, instead of",
+                " each one reading every slot on every run. Unlike the AE2 copy, Nodeworks' own",
+                " moves show up only when the copy is next made. A stocker counts live again",
+                " before it moves or crafts anything, so this only delays when it notices a change."
+            )
+            .define(
+                "exactStockerCountsOtherStorages",
+                ServerSafetySettings.Defaults.exactStockerCountsOtherStorages,
             )
 
         builder.pop()
@@ -505,6 +522,7 @@ object NodeworksServerConfig {
         maxItemMoveMsPerTickPerNetwork = MAX_ITEM_MOVE_MS_PER_TICK_PER_NETWORK.get().toLong(),
         exactStockerCounts = EXACT_STOCKER_COUNTS.get(),
         stockerCountMaxAgeTicks = STOCKER_COUNT_MAX_AGE_TICKS.get(),
+        exactStockerCountsOtherStorages = EXACT_STOCKER_COUNTS_OTHER_STORAGES.get(),
         maxCallbacksPerKind = MAX_CALLBACKS_PER_KIND.get(),
         multiHandlerMaxSets = MULTI_HANDLER_MAX_SETS.get(),
         enabledModules = ENABLED_MODULES.get().toSet(),

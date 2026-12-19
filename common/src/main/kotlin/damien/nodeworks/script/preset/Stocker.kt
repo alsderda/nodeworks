@@ -227,15 +227,15 @@ class StockerBuilder(
         //    rule counts only its variant. When the filter names exact items (always the
         //    case for `:ensure` and `:craft`), only those items' entries are counted, so a
         //    big ME network isn't walked type by type for every stocker on every run.
-        //    With exact stocker counts off (server config), an AE2 (ME) network may answer
-        //    from a shared copy a few ticks old. Only AE2 storage does: all other storages
-        //    answer live whatever the setting.
+        //    With exact stocker counts off (server config: exactStockerCounts for AE2,
+        //    exactStockerCountsOtherStorages for everything else), a storage may answer
+        //    from a shared copy a few ticks old. Each backend checks its own setting.
         val countItems = rules.exactItems()
         val policy = damien.nodeworks.script.ServerPolicy.current
         //    null counts live, 0 asks for a copy made this tick (after one of our crafts
         //    finished, so the copy shows its output).
         val countAge: Long? = when {
-            policy.exactStockerCounts -> null
+            policy.exactStockerCounts && policy.exactStockerCountsOtherStorages -> null
             countLiveNext -> 0L
             else -> policy.stockerCountMaxAgeTicks.toLong().coerceAtLeast(1L)
         }
