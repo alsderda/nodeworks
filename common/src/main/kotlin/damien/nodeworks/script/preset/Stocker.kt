@@ -260,6 +260,20 @@ class StockerBuilder(
         var need = keepAmount - current - pendingCraftCount
         if (need <= 0) return
 
+        // A shortage seen in an aged copy is counted again live before anything is
+        // moved or crafted for it, so stock a player or machine added meanwhile isn't
+        // pulled (into a full grid that may overflow into a condenser) or crafted again.
+        // Only a stocker that is about to act pays for the live count: the craft-only
+        // path confirms inside issueCraft, after the cheap reasons not to craft.
+        var confirmed = countAge == null || countItems == null
+        val pulls = mode != StockerMode.CRAFT_ONLY && resolvedSources.isNotEmpty()
+        val drains = mode == StockerMode.CRAFT_ONLY && (targetRef is CardRef.Named || targetRef is CardRef.Channel)
+        if (!confirmed && (pulls || drains)) {
+            need = keepAmount - countStock(null) - pendingCraftCount
+            confirmed = true
+            if (need <= 0) return
+        }
+
         // 2. Pulling phase (PULL_ONLY / POOL_ONLY / POOL_OR_CRAFT).
         if (mode != StockerMode.CRAFT_ONLY) {
             need = pullIntoTarget(snapshot, level, targetRef, filterPred, need)
@@ -279,10 +293,8 @@ class StockerBuilder(
         }
 
         // 3. Crafting phase (POOL_OR_CRAFT / CRAFT_ONLY).
-        //    A shortage seen in an aged copy is counted again live right before a craft
-        //    is submitted, so stock a player or machine added meanwhile isn't crafted again.
         if (mode == StockerMode.POOL_OR_CRAFT || mode == StockerMode.CRAFT_ONLY) {
-            val liveNeed: (() -> Int)? = if (countAge != null && countItems != null) {
+            val liveNeed: (() -> Int)? = if (!confirmed) {
                 { keepAmount - countStock(null) - pendingCraftCount }
             } else null
             issueCraft(need, liveNeed)

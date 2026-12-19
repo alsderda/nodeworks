@@ -197,11 +197,10 @@ stockers that keep exact items (no tags, wildcards or regex in `:filter`) in an
 ME network share a copy of its inventory that is up to `stockerCountMaxAgeTicks`
 old (default 20, one second). What Nodeworks itself moves into or out of that
 network shows in the copy at once. Changes made by players, machines or other
-mods show up when the copy is next refreshed, so a stocker may start a craft or
-pull from its sources up to that long after the stock dropped, and a pull may
-move a little more than needed. Before a craft is submitted the stock is counted
-again live, so nothing is crafted for stock that has meanwhile arrived. Other
-storages are always counted live.
+mods show up when the copy is next refreshed, so a stocker may notice a drop up
+to that long late. Before it pulls from its sources or submits a craft, the
+stock is counted again live, so nothing is moved or crafted for stock that has
+meanwhile arrived. Other storages are always counted live.
 
 ## Example: arrow dispenser with fallback crafting
 
