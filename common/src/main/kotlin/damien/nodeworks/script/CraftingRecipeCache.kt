@@ -28,7 +28,9 @@ import java.lang.ref.WeakReference
  * [MISS_TTL_TICKS], and a match [HIT_TTL_TICKS]: a recipe the world unlocks may outrank
  * the remembered one for the same grid while that one still matches. Matches remembered
  * together expire together, so at most [REFRESHES_PER_TICK] of those that still match
- * are looked up again per tick, the rest stay in use until a later tick.
+ * are looked up again per tick, the rest stay in use until a later tick, but never
+ * past twice [HIT_TTL_TICKS], so a match that always loses the refresh race to others
+ * looked up just before it still gets looked up again.
  */
 object CraftingRecipeCache {
 
@@ -84,8 +86,9 @@ object CraftingRecipeCache {
                         refreshTick = now
                         refreshesLeft = REFRESHES_PER_TICK
                     }
-                    // Out of refreshes this tick: the remembered recipe still matches, use it.
-                    if (refreshesLeft <= 0) return holder
+                    // Out of refreshes this tick: the remembered recipe still matches, use it,
+                    // unless it is overdue by a whole extra TTL.
+                    if (refreshesLeft <= 0 && age in 0 until 2 * HIT_TTL_TICKS) return holder
                     refreshesLeft--
                 }
             } else if (age in 0 until MISS_TTL_TICKS) {

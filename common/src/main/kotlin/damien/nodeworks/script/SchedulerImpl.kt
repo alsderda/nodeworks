@@ -88,7 +88,11 @@ class SchedulerImpl(
     private fun tickInner(tickCount: Long, tickDeadlineNs: Long) {
         currentTick = tickCount
 
-        val toRun = tasks.filter { tickCount >= it.nextRun }
+        // Oldest due first (stable, so tasks due on the same tick keep registration
+        // order): a task the per-tick budget deferred gets its turn on the next tick
+        // instead of waiting behind tasks registered before it, which come due again
+        // on every tick and could otherwise use up the budget forever.
+        val toRun = tasks.filter { tickCount >= it.nextRun }.sortedBy { it.nextRun }
         val toRemove = mutableListOf<Int>()
         for (task in toRun) {
             // Per-tick budget: if the engine's slice is gone, the remaining tasks

@@ -326,6 +326,11 @@ interface StorageService {
         filter: (ItemStack) -> Boolean,
     ): Long = countStacksByPredicate(storage) { it.item in items && filter(it) }
 
+    /** How many counts so far were answered from a copy made on an earlier tick (see
+     *  [countStacksOfItems]'s maxAgeTicks). A caller compares it before and after a
+     *  count to know whether the count was live. A backend without copies stays at 0. */
+    val agedAnswers: Long get() = 0L
+
     /** Each component variant of [item] the storage holds, with its count. Like
      *  [findAllItemInfo] for one id, but a backend indexed by item (AE2) visits only
      *  that item's entries, and no display names are built. */

@@ -134,6 +134,10 @@ object Ae2Storage {
     /** Weak keys, so the copy of a grid that is gone is dropped with it. */
     private val aged = java.util.WeakHashMap<MEStorage, Aged>()
 
+    /** Counts answered from a copy made on an earlier tick, see StorageService.agedAnswers. */
+    var agedAnswers: Long = 0L
+        private set
+
     /** [snapshot] or a copy of it at most [maxAgeTicks] old. The copy is ours, private,
      *  and only read through lookups, so [noteChange] may add to it in place. */
     private fun agedSnapshot(me: MEStorage, grid: IStorageService?, maxAgeTicks: Long): KeyCounter {
@@ -142,6 +146,7 @@ object Ae2Storage {
         aged[me]?.let {
             if (now - it.tick in 0..maxAge) {
                 if (maxAge > it.maxAge) it.maxAge = maxAge
+                if (it.tick != now) agedAnswers++
                 return it.counter
             }
         }

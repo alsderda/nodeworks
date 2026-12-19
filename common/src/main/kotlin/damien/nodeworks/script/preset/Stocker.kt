@@ -255,7 +255,10 @@ class StockerBuilder(
                 count.coerceIn(0L, Int.MAX_VALUE.toLong()).toInt()
             }
         }
+        val agedBefore = PlatformServices.storage.agedAnswers
         val current = countStock(countAge)
+        // Live unless some storage really answered from an older copy (only AE2 keeps one).
+        val countWasLive = PlatformServices.storage.agedAnswers == agedBefore
 
         var need = keepAmount - current - pendingCraftCount
         if (need <= 0) return
@@ -265,8 +268,16 @@ class StockerBuilder(
         // pulled (into a full grid that may overflow into a condenser) or crafted again.
         // Only a stocker that is about to act pays for the live count: the craft-only
         // path confirms inside issueCraft, after the cheap reasons not to craft.
-        var confirmed = countAge == null || countItems == null
-        val pulls = mode != StockerMode.CRAFT_ONLY && resolvedSources.isNotEmpty()
+        var confirmed = countWasLive
+        // Pool into the pool, or a channel into itself, moves nothing (see movePoolToTarget),
+        // so `ensure(...):to(network)` doesn't count as pulling.
+        val pulls = mode != StockerMode.CRAFT_ONLY && resolvedSources.any { source ->
+            when (source) {
+                is ResolvedRef.Pool -> targetRef !is CardRef.Pool
+                is ResolvedRef.ChannelPool -> !(targetRef is CardRef.Channel && targetRef.color == source.color)
+                is ResolvedRef.Card -> true
+            }
+        }
         val drains = mode == StockerMode.CRAFT_ONLY && (targetRef is CardRef.Named || targetRef is CardRef.Channel)
         if (!confirmed && (pulls || drains)) {
             need = keepAmount - countStock(null) - pendingCraftCount

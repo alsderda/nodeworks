@@ -142,4 +142,29 @@ class SchedulerStaggerTest {
         // Late on tick 40, then 20 ticks after that, not back on its old phase at 41.
         assertEquals(listOf(1L, 40L, 60L), ticks)
     }
+
+    @Test
+    fun deferredTasksAreNotStarvedByTasksRegisteredBeforeThem() {
+        val scheduler = SchedulerImpl()
+        scheduler.initialize(0L)
+        val runs = IntArray(3)
+        var deadline = 0L
+        // Each task uses up the whole tick budget, so only one runs per tick.
+        fun hog(i: Int): () -> Unit = {
+            runs[i]++
+            while (System.nanoTime() < deadline) { /* spin */ }
+        }
+        scheduler.addStaggered(1, hog(0))
+        scheduler.addStaggered(1, hog(1))
+        scheduler.addStaggered(20, hog(2))
+        for (t in 1L..60L) {
+            deadline = System.nanoTime() + 200_000L
+            scheduler.tick(t, tickDeadlineNs = deadline)
+        }
+        // The every-tick tasks share the ticks, and the slow one still gets its turns.
+        // At most one task per tick (a tick may lose its short budget to JVM jitter).
+        assert(runs.sum() <= 60) { "more than one task per tick: ${runs.toList()}" }
+        assert(runs[1] >= 25) { "second every-tick task starved: ${runs.toList()}" }
+        assert(runs[2] >= 2) { "20-tick task starved: ${runs.toList()}" }
+    }
 }
