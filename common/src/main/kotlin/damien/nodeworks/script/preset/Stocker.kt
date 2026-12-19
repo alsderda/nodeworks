@@ -118,6 +118,9 @@ class StockerBuilder(
     private var lastLoggedReason: String? = null
     private var lastLoggedTick: Long = Long.MIN_VALUE
 
+    /** Spaces out planning retries while crafts keep failing, see [CraftRetryBackoff]. */
+    private val craftBackoff = CraftRetryBackoff()
+
     // Per-snapshot cached resolutions. Sources expand wildcards (e.g. `"chest_*"` fans
     // out to every matching card), target stays single because "maintain 64 in each of
     // chest_*" has ambiguous semantics that a power user can express with multiple
@@ -389,16 +392,28 @@ class StockerBuilder(
      *  Under the scheduler based CPU model the executor flushes the CPU buffer back
      *  to the pool on plan completion, so this preset only tracks the in-flight
      *  count. Once the pending job completes (success or failure), the next tick
-     *  reassesses current stock and queues another batch if one is still needed. */
+     *  reassesses current stock and queues another batch if one is still needed.
+     *
+     *  Planning builds the whole craft tree, which is costly in a big modpack, so a
+     *  stocker that can't craft doesn't pay for it on every run: with every CPU busy it
+     *  skips planning, and after a failed plan it waits out [craftBackoff]. */
     private fun issueCraft(need: Int) {
         val snapshot = lastSnapshotSeen ?: return
         val output = craftTarget ?: return
         val batch = if (batchSize > 0) batchSize else need
         if (batch <= 0) return
 
+        val level = engine.level
+        val now = level.gameTime
+        if (!craftBackoff.ready(now)) return
+        if (!CraftingHelper.anyCpuCouldStart(level, snapshot)) {
+            reportCraftFailure(CraftingHelper.ALL_CPUS_BUSY, now)
+            return
+        }
+
         CraftingHelper.currentPendingJob = null
         val result = CraftingHelper.craft(
-            output.itemId, batch, engine.level, snapshot,
+            output.itemId, batch, level, snapshot,
             componentsPatch = output.componentsPatch ?: net.minecraft.core.component.DataComponentPatch.EMPTY,
             cache = engine.inventoryCache,
             processingHandlers = engine.processingHandlers.takeIf { it.isNotEmpty() },
@@ -408,28 +423,11 @@ class StockerBuilder(
         CraftingHelper.currentPendingJob = null
 
         if (result == null && pending == null) {
-            val reason = CraftingHelper.lastFailReason
-            if (reason != null) {
-                val missing = reason.startsWith("Missing ingredients")
-                // Missing ingredients is a transient, expected condition for a
-                // stocker (it's literally watching for stock to fall short),
-                // silenced by default. `:verbose()` opts in but rate-limits so
-                // a stuck stocker reports its block only on change or after a
-                // quiet period. Other planning failures (no CPU, no handler,
-                // buffer too small) always surface.
-                if (!missing || verboseLogging) {
-                    val tick = engine.level.gameTime
-                    val changed = reason != lastLoggedReason
-                    val quiet = tick - lastLoggedTick >= VERBOSE_REPEAT_TICKS
-                    if (!missing || changed || quiet) {
-                        engine.logError("[stocker] $reason")
-                        lastLoggedReason = reason
-                        lastLoggedTick = tick
-                    }
-                }
-            }
+            craftBackoff.onFailure(now, intervalTicks)
+            CraftingHelper.lastFailReason?.let { reportCraftFailure(it, now) }
             return
         }
+        craftBackoff.reset()
 
         pendingCraftCount += batch
         val decrement: (Boolean) -> Unit = { _ ->
@@ -440,6 +438,23 @@ class StockerBuilder(
         } else {
             // Synchronous completion (rare), decrement immediately.
             decrement(true)
+        }
+    }
+
+    /** Log why a craft didn't start. Missing ingredients and busy CPUs are transient,
+     *  expected conditions for a stocker (it's literally watching for stock to fall
+     *  short), silenced by default. `:verbose()` opts in but rate-limits so a stuck
+     *  stocker reports its block only on change or after a quiet period. Other planning
+     *  failures (no CPU, no handler, buffer too small) always surface. */
+    private fun reportCraftFailure(reason: String, tick: Long) {
+        val transient = reason.startsWith("Missing ingredients") || reason == CraftingHelper.ALL_CPUS_BUSY
+        if (transient && !verboseLogging) return
+        val changed = reason != lastLoggedReason
+        val quiet = tick - lastLoggedTick >= VERBOSE_REPEAT_TICKS
+        if (!transient || changed || quiet) {
+            engine.logError("[stocker] $reason")
+            lastLoggedReason = reason
+            lastLoggedTick = tick
         }
     }
 

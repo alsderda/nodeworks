@@ -268,6 +268,25 @@ object CraftingHelper {
         )
     }
 
+    /** Message [selectFeasibleCpu] gives when every CPU that fits the craft is busy. */
+    const val ALL_CPUS_BUSY = "All Crafting CPUs that can fit this craft are busy. Wait for one to finish or add more CPUs."
+
+    /** False only when the network has formed CPUs and every one of them is busy, so no
+     *  craft could start right now whatever its tree. Cheap: it reads each CPU's live
+     *  scheduler state and builds no craft tree. Callers that retry on their own (the
+     *  stocker) check this first to skip planning a craft that can't start anyway. With no
+     *  formed CPU at all it returns true, so [craft] reports that the usual way. */
+    fun anyCpuCouldStart(level: ServerLevel, snapshot: NetworkSnapshot): Boolean {
+        var anyFormed = false
+        for (cpuSnap in snapshot.cpus) {
+            val cpu = level.getBlockEntity(cpuSnap.pos) as? CraftingCoreBlockEntity ?: continue
+            if (!cpu.isFormed) continue
+            anyFormed = true
+            if (cpu.scheduler.isIdle) return true
+        }
+        return !anyFormed
+    }
+
     // =====================================================================
     // CPU selection, feasibility-aware across the entire network
     // =====================================================================
@@ -318,7 +337,7 @@ object CraftingHelper {
         }
 
         lastFailReason = when {
-            feasibleButBusy -> "All Crafting CPUs that can fit this craft are busy. Wait for one to finish or add more CPUs."
+            feasibleButBusy -> ALL_CPUS_BUSY
             bestInfeasibleReason != null -> bestInfeasibleReason
             else -> "No Crafting CPU on the network has enough buffer capacity."
         }

@@ -48,6 +48,11 @@ class SchedulerImpl(
     )
 
     private val tasks = mutableListOf<ScheduledTask>()
+
+    private companion object {
+        /** How far ahead [addStaggered] looks for a quiet tick. */
+        const val MAX_STAGGER_TICKS = 1200
+    }
     private val pendingJobs = mutableListOf<PendingJob>()
     private var nextId = 1
     var currentTick: Long = 0
@@ -158,7 +163,13 @@ class SchedulerImpl(
     // error handling path keeps working.
     // =====================================================================
 
-    private fun addTaskInternal(callback: () -> Unit, interval: Int, repeating: Boolean, firstRunDelay: Int = 0): Int {
+    private fun addTaskInternal(
+        callback: () -> Unit,
+        interval: Int,
+        repeating: Boolean,
+        firstRunDelay: Int = 0,
+        firstRunAt: Long? = null,
+    ): Int {
         val id = nextId++
         val fn = object : ZeroArgFunction() {
             override fun call(): LuaValue {
@@ -166,9 +177,47 @@ class SchedulerImpl(
                 return LuaValue.NIL
             }
         }
-        val nextRun = if (repeating) 0L else currentTick + firstRunDelay
+        val nextRun = firstRunAt ?: if (repeating) 0L else currentTick + firstRunDelay
         tasks.add(ScheduledTask(id, fn, interval, nextRun, repeating))
         return id
+    }
+
+    /** Schedule a Kotlin callback every [intervalTicks] ticks, starting on whichever of the
+     *  next [intervalTicks] ticks the fewest repeating tasks of that interval already run on.
+     *  Tasks registered together (a script starting fifty stockers) then spread across the
+     *  interval instead of all landing on one tick every time. Tasks already spread by hand
+     *  keep their spread, since the soonest least-loaded tick wins. Returns the task id. */
+    fun addStaggered(intervalTicks: Int, callback: () -> Unit): Int {
+        require(intervalTicks >= 1) { "intervalTicks must be >= 1" }
+        val firstRun = currentTick + 1 + leastLoadedOffset(intervalTicks)
+        return addTaskInternal(callback, interval = intervalTicks, repeating = true, firstRunAt = firstRun)
+    }
+
+    /** How many ticks after the next one a new task of [interval] should first run, see
+     *  [addStaggered]. Looks at most [MAX_STAGGER_TICKS] ticks ahead, so a very long
+     *  interval still starts reasonably soon. */
+    internal fun leastLoadedOffset(interval: Int): Int {
+        if (interval <= 1) return 0
+        val period = interval.toLong()
+        val next = currentTick + 1
+        val loads = HashMap<Long, Int>()
+        for (task in tasks) {
+            if (!task.repeating || task.interval != interval) continue
+            // A task whose run is due fires on the next tick.
+            val phase = Math.floorMod(maxOf(task.nextRun, next), period)
+            loads.merge(phase, 1, Int::plus)
+        }
+        var best = 0
+        var bestLoad = Int.MAX_VALUE
+        for (offset in 0 until minOf(interval, MAX_STAGGER_TICKS)) {
+            val load = loads[Math.floorMod(next + offset, period)] ?: 0
+            if (load < bestLoad) {
+                best = offset
+                bestLoad = load
+                if (load == 0) break
+            }
+        }
+        return best
     }
 
     /** Schedule a Kotlin callback every tick. Returns the task id for [cancelTaskById]. */
