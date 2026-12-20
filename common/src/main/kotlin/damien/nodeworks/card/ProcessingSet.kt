@@ -106,13 +106,7 @@ class ProcessingSet(properties: Properties) : Item(properties) {
      *  (so a Strength Potion ingredient renders as the strength variant).
      *  Returns absent when the set hasn't been configured. */
     override fun getTooltipImage(stack: ItemStack): java.util.Optional<net.minecraft.world.inventory.tooltip.TooltipComponent> {
-        // Tooltip rendering runs client-side; grab the client level's
-        // synced registries so component-bearing entries (potions, dyed
-        // armor) parse with their full identity instead of degrading to
-        // bare items. Falls back to an empty provider if the player isn't
-        // in a world (main menu, etc.).
-        val registries = net.minecraft.client.Minecraft.getInstance().level?.registryAccess()
-            ?: net.minecraft.core.HolderLookup.Provider.create(java.util.stream.Stream.empty())
+        val registries = ProcessingSetTooltip.registries()
         val rawInputs = getInputs(stack, registries)
         val inputSlots = getInputPositions(stack)
         // Place each input at its configured grid slot so the tooltip
@@ -434,4 +428,12 @@ class ProcessingSet(properties: Properties) : Item(properties) {
         fun computeRecipeId(stack: ItemStack, registries: net.minecraft.core.HolderLookup.Provider): String =
             RecipeId.of(getInputs(stack, registries), getOutputs(stack, registries), isFuzzy(stack), registries)
     }
+}
+
+// Keep client-only types out of ProcessingSet's bytecode. A dedicated server
+// may recompute its stack frames during class transformation.
+private object ProcessingSetTooltip {
+    fun registries(): net.minecraft.core.HolderLookup.Provider =
+        net.minecraft.client.Minecraft.getInstance().level?.registryAccess()
+            ?: net.minecraft.core.HolderLookup.Provider.create(java.util.stream.Stream.empty())
 }
