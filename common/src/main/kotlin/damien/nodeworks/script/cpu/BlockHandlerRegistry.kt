@@ -25,9 +25,11 @@ object BlockHandlerRegistry {
      *  only networks that actually host a bound Handler get an entry. */
     private val byNetwork: MutableMap<UUID, MutableMap<String, BlockPos>> = HashMap()
 
-    /** networkId -> (recipe tag -> handler position), for Multi-Processing Handlers in
-     *  tag mode. A set bound by name always wins over one reached by its tag. */
-    private val tagsByNetwork: MutableMap<UUID, MutableMap<String, BlockPos>> = HashMap()
+    /** networkId -> (apiName -> handler position) for sets a Handler runs by a rule of
+     *  its own rather than a name binding, see
+     *  [damien.nodeworks.block.entity.ProcessingHandlerBlockEntity.derivedSetNames].
+     *  Consulted only when no Handler binds the set by name. */
+    private val derivedByNetwork: MutableMap<UUID, MutableMap<String, BlockPos>> = HashMap()
 
     /** Register or update a Handler at [handlerPos] on [networkId] bound to
      *  [apiName]. If another entry already exists for the same key it is
@@ -55,7 +57,7 @@ object BlockHandlerRegistry {
      *  count of bound block handlers across all networks - tiny in practice. */
     @Synchronized
     fun unregisterByPos(handlerPos: BlockPos) {
-        for (map in listOf(byNetwork, tagsByNetwork)) {
+        for (map in arrayOf(byNetwork, derivedByNetwork)) {
             val emptied = mutableListOf<UUID>()
             for ((netId, inner) in map) {
                 inner.entries.removeIf { it.value == handlerPos }
@@ -65,32 +67,38 @@ object BlockHandlerRegistry {
         }
     }
 
-    /** Resolve the Handler for the set [apiName] tagged [recipeTag] on [networkId], or
-     *  null when none claims it. A Handler bound to the set itself comes first, then
-     *  one in tag mode that has the set's tag. Callers pass the set's tag whenever they
-     *  have the set, leaving it out finds only handlers bound by name. */
+    /** Resolve the Handler that runs [apiName] on [networkId], or null when no
+     *  Handler claims that recipe on that network. A Handler bound to the set by
+     *  name comes first, then one whose own rule picked it. */
     @Synchronized
-    fun find(networkId: UUID?, apiName: String, recipeTag: String = ""): BlockPos? {
+    fun find(networkId: UUID?, apiName: String): BlockPos? {
         if (networkId == null) return null
-        byNetwork[networkId]?.get(apiName)?.let { return it }
-        if (recipeTag.isEmpty()) return null
-        return tagsByNetwork[networkId]?.get(recipeTag)
+        return byNetwork[networkId]?.get(apiName) ?: derivedByNetwork[networkId]?.get(apiName)
     }
 
-    /** The tag-mode Handler that owns [recipeTag] on [networkId], or null. */
+    /** The Handler bound to [apiName] by name on [networkId], ignoring rule-picked sets. */
     @Synchronized
-    fun findTag(networkId: UUID?, recipeTag: String): BlockPos? {
-        if (networkId == null || recipeTag.isEmpty()) return null
-        return tagsByNetwork[networkId]?.get(recipeTag)
+    fun findBound(networkId: UUID?, apiName: String): BlockPos? {
+        if (networkId == null) return null
+        return byNetwork[networkId]?.get(apiName)
     }
 
-    /** Snapshot of every (apiName -> pos) entry on [networkId]. Returns an
-     *  empty map when the network has no block handlers. Copy is intentional;
-     *  callers can iterate without holding the registry lock. */
+    /** The Handler whose own rule picked [apiName] on [networkId], or null. */
+    @Synchronized
+    fun findDerived(networkId: UUID?, apiName: String): BlockPos? {
+        if (networkId == null) return null
+        return derivedByNetwork[networkId]?.get(apiName)
+    }
+
+    /** Snapshot of every (apiName -> pos) entry on [networkId], name bindings over
+     *  rule-picked sets. Empty when the network has no block handlers. */
     @Synchronized
     fun handlersOnNetwork(networkId: UUID?): Map<String, BlockPos> {
         if (networkId == null) return emptyMap()
-        return byNetwork[networkId]?.toMap() ?: emptyMap()
+        val out = HashMap<String, BlockPos>()
+        derivedByNetwork[networkId]?.let { out.putAll(it) }
+        byNetwork[networkId]?.let { out.putAll(it) }
+        return out
     }
 
     /** Wipe the whole registry. Called on server stop so a re-login starts
@@ -98,7 +106,7 @@ object BlockHandlerRegistry {
     @Synchronized
     fun reset() {
         byNetwork.clear()
-        tagsByNetwork.clear()
+        derivedByNetwork.clear()
     }
 
     /**
@@ -110,6 +118,10 @@ object BlockHandlerRegistry {
      * lifecycle hook (setLevel, bind, unbind, propagateNetworkId for PHandlers)
      * so the registry can't drift from BE state regardless of which hook fires
      * in what order on world load.
+     *
+     * Rule-picked sets ([damien.nodeworks.block.entity.ProcessingHandlerBlockEntity.derivedSetNames])
+     * keep the first Handler that claimed them, so two rules matching one set never
+     * trade it back and forth.
      */
     @Synchronized
     fun syncFromBE(handler: damien.nodeworks.block.entity.ProcessingHandlerBlockEntity) {
@@ -117,8 +129,17 @@ object BlockHandlerRegistry {
         unregisterByPos(pos)
         val netId = handler.networkId ?: return
         for (name in handler.boundSetNames()) register(netId, name, pos)
-        for (tag in handler.boundRecipeTags()) {
-            if (tag.isNotEmpty()) tagsByNetwork.getOrPut(netId) { HashMap() }[tag] = pos
-        }
+        registerDerived(netId, handler.derivedSetNames(), pos)
+    }
+
+    /** Record rule-picked [names] for the Handler at [handlerPos]. A name another Handler
+     *  already picked by rule stays with it. Name bindings are kept apart and still win
+     *  in [find]. */
+    @Synchronized
+    fun registerDerived(networkId: UUID, names: Collection<String>, handlerPos: BlockPos) {
+        if (names.isEmpty()) return
+        val inner = derivedByNetwork.getOrPut(networkId) { HashMap() }
+        for (name in names) if (name.isNotEmpty()) inner.putIfAbsent(name, handlerPos)
+        if (inner.isEmpty()) derivedByNetwork.remove(networkId)
     }
 }

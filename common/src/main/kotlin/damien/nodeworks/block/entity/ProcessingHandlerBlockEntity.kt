@@ -111,25 +111,20 @@ open class ProcessingHandlerBlockEntity(
     open fun boundSetNames(): List<String> =
         if (processingApiName.isEmpty()) emptyList() else listOf(processingApiName)
 
-    /** Whether this Handler runs the set [apiName], whose recipe tag is [recipeTag]. Only
-     *  a Multi-Processing Handler in tag mode reads the tag. */
-    open fun handles(apiName: String, recipeTag: String = ""): Boolean = apiName.isNotEmpty() && apiName == processingApiName
+    open fun handles(apiName: String): Boolean = apiName.isNotEmpty() && apiName == processingApiName
 
-    /** Recipe tags this Handler answers for: every set carrying one is its own, unless
-     *  another Handler is bound to that set by name. Empty except for a Multi-Processing
-     *  Handler in tag mode, which has at most one. */
-    open fun boundRecipeTags(): List<String> = emptyList()
+    /** Sets this Handler runs only while no Handler binds them by name, empty here. An
+     *  add-on Handler that picks its sets by a rule of its own (a tag, a filter) answers
+     *  with the names the rule currently matches. The registry keeps them apart from
+     *  [boundSetNames], so a name binding always wins, see
+     *  [damien.nodeworks.script.cpu.BlockHandlerRegistry.find]. [handles] must also be
+     *  true for each of these. Call [damien.nodeworks.script.cpu.BlockHandlerRegistry.syncFromBE]
+     *  whenever the answer changes. */
+    open fun derivedSetNames(): Collection<String> = emptyList()
 
-    /** [handles] for a set known only by name: a tag-mode Handler looks the set's tag up
-     *  on its parent network. For the rare caller that has no set at hand. */
-    fun handlesNamed(apiName: String): Boolean {
-        if (handles(apiName)) return true
-        if (boundRecipeTags().isEmpty()) return false
-        val serverLevel = level as? net.minecraft.server.level.ServerLevel ?: return false
-        val snapshot = damien.nodeworks.network.NetworkDiscovery.discoverNetwork(serverLevel, blockPos.relative(backFace), 20L)
-        val tag = snapshot.findProcessingApiByName(apiName)?.api?.recipeTag ?: return false
-        return handles(apiName, tag)
-    }
+    /** A few words on why this Handler picked [apiName] by its own rule, such as
+     *  `tag smelting`, shown to players whose bind it refuses. */
+    open fun derivedClaimNote(apiName: String): String = ""
 
     /** False for a Handler whose binding is a list, so the single-set bind and
      *  channel paths below leave it alone even if a stale packet reaches them. */
@@ -139,10 +134,12 @@ open class ProcessingHandlerBlockEntity(
      *  for the op using it, see [damien.nodeworks.script.cpu.HandlerReservations]. */
     open val exclusiveUse: Boolean get() = false
 
-    /** True when a call shares its batches out over every machine behind the input cards.
-     *  False fills one machine before the next gets any, see
-     *  [damien.nodeworks.script.cpu.BlockProcessingHandler.invokeBatches]. */
-    open val distributed: Boolean get() = true
+    /** How a call shares its batches over the machines behind the input cards. The
+     *  default spreads them evenly, see
+     *  [damien.nodeworks.script.cpu.BlockProcessingHandler.invokeBatches]. An add-on
+     *  Handler may pick another policy, the item movement itself stays the same. */
+    open val machineDispatch: damien.nodeworks.script.cpu.MachineDispatch
+        get() = damien.nodeworks.script.cpu.MachineDispatch.DEFAULT
 
     /** Per-input-variant channel. Keyed on [damien.nodeworks.script.BufferKey.Key]
      *  so the same recipe can bind different channels to different variants of

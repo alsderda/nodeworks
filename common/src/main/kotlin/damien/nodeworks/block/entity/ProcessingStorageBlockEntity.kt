@@ -32,10 +32,13 @@ import java.util.UUID
  * Connects to the network via laser (Connectable). Adjacent Processing Storage blocks
  * form a cluster, the connected one discovers API cards from the entire cluster.
  */
-class ProcessingStorageBlockEntity(
+open class ProcessingStorageBlockEntity(
+    type: net.minecraft.world.level.block.entity.BlockEntityType<*>,
     pos: BlockPos,
     state: BlockState
-) : BlockEntity(ModBlockEntities.PROCESSING_STORAGE, pos, state), Container, Connectable {
+) : BlockEntity(type, pos, state), Container, Connectable {
+
+    constructor(pos: BlockPos, state: BlockState) : this(ModBlockEntities.PROCESSING_STORAGE, pos, state)
 
     companion object {
         const val TOTAL_SLOTS = 8
@@ -106,7 +109,7 @@ class ProcessingStorageBlockEntity(
         // A set with no guaranteed output can't be counted on, so it isn't a recipe.
         if (outputs.none { !it.optional }) return null
         val name = ProcessingSet.computeRecipeId(stack, registries)
-        return ProcessingApiInfo(name, inputs, outputs, timeout, serial, fuzzy, metadataAny, recipeTag = ProcessingSet.getRecipeTag(stack))
+        return ProcessingApiInfo(name, inputs, outputs, timeout, serial, fuzzy, metadataAny)
     }
 
     /** All Processing Sets from this block plus every face-adjacent ProcessingStorage in the cluster. */
@@ -172,9 +175,6 @@ class ProcessingStorageBlockEntity(
         /** "Metadata: Any": [inputs] are already plain, and each matches any copy of its
          *  item in storage whatever data it carries. */
         val metadataAny: Boolean = false,
-        /** The player's tag for the set, empty for none. A Multi-Processing Handler in
-         *  tag mode handles every set whose tag it has. Not part of [name]. */
-        val recipeTag: String = "",
         /** Optional pre-computed `(itemId, count)` projections. Non-null only
          *  for fixtures built via [fromPairs] (unit tests, which can't touch
          *  [net.minecraft.core.registries.BuiltInRegistries] at runtime).

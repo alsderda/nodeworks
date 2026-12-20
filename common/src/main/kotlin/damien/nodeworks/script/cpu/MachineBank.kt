@@ -15,7 +15,7 @@ internal class MachineProbe(val cap: Long, val priority: Int, val hasStorage: Bo
  * furnaces asked for 40 batches probes the first 40 that have room, not all thousand,
  * and gives the same split a full probe would.
  *
- * [spread] off (a handler not in Distributed mode) gives each machine in order all it has
+ * [spread] off (a handler whose [MachineDispatch] does not spread) gives each machine in order all it has
  * room for before the next gets any, and never waits for peers.
  */
 internal class MachineBank(

@@ -319,8 +319,7 @@ object CraftingHelper {
 
     /**
      * Return the CPU [CpuSelection.select] picks among the network's formed CPUs: the
-     * smallest buffer that fits the craft and is free right now, the fastest among
-     * equal buffers. All values are read live from the block entities, the snapshot's
+     * first in [CpuSelection.order] that fits the craft and is free right now. All values are read live from the block entities, the snapshot's
      * capacity and `isBusy` flag may be stale.
      *
      * If no CPU qualifies, sets [lastFailReason] with the best available diagnostic and

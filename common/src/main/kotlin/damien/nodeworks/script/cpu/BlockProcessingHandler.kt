@@ -158,18 +158,19 @@ object BlockProcessingHandler {
         // input (one chest per ingredient) are the cards filled as one pool, as before.
         // Machines in card priority order, so the ones probed first are the ones that get
         // batches first, and a large bank is only probed as far as the batches reach.
-        // Out of Distributed mode a call fills one machine before the next, for machines
-        // that run a large batch at once, and the machines no job is running in come first
-        // within a priority, so two recipes run in two machines instead of queuing in one.
-        val distributed = handlerBE.distributed
+        // The Handler's dispatch policy may fill one machine before the next instead, for
+        // machines that run a large batch at once, and may put the machines no job is
+        // running in first within a priority, so two recipes run in two machines instead
+        // of queuing in one.
+        val dispatch = handlerBE.machineDispatch
         val grouped = machineGroups(slots)
-        val machines = if (distributed) grouped.sortedByDescending { it.topPriority } else {
+        val machines = if (!dispatch.idleFirst) grouped.sortedByDescending { it.topPriority } else {
             val busy = damien.nodeworks.script.ResumeScheduler.scheduler.busyMachines()
             val dim = handlerLevel.dimension()
             grouped.sortedWith(compareByDescending<Machine> { it.topPriority }
                 .thenBy { net.minecraft.core.GlobalPos.of(dim, it.pos) in busy })
         }
-        val bank = MachineBank(IntArray(machines.size) { machines[it].topPriority }, spread = distributed) { i ->
+        val bank = MachineBank(IntArray(machines.size) { machines[it].topPriority }, spread = dispatch.spread) { i ->
             probeMachine(handlerLevel, machines[i].slots, maxBatches)
         }
         val outcome = bank.dispatch(maxBatches, waitForPeers = {

@@ -14,6 +14,7 @@ Player-facing docs live in [`guidebook/`](guidebook/) as Markdown + YAML + embed
 references.
 
 - **[Contributor authoring guide](docs/authoring.md)**, how to add pages, build and import 3D scenes, and finish wiring the GuideME integration.
+- **[Extension API](docs/extension-api.md)**, the hooks add-ons such as Advanced Nodes use, settings kept from earlier fork builds, and how to publish the fork artifact.
 
 ## Adding to the Lua API
 

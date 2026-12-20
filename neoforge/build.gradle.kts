@@ -1,6 +1,7 @@
 plugins {
     id("net.neoforged.moddev")
     id("com.gradleup.shadow") version "9.6.1"
+    `maven-publish`
 }
 
 base {
@@ -197,4 +198,19 @@ tasks.jar {
 
 tasks.assemble {
     dependsOn(tasks.shadowJar)
+}
+
+// Add-ons (Advanced Nodes) build against this fork's release jar. `publishToMavenLocal`
+// installs it as damien.nodeworks:nodeworks-fork:<version>, the shaded jar players run.
+// The artifact id differs from upstream's so a build never picks up an upstream jar
+// that happens to share the version number.
+publishing {
+    publications {
+        register<MavenPublication>("fork") {
+            groupId = providers.gradleProperty("maven_group").get()
+            artifactId = "nodeworks-fork"
+            version = project.version.toString()
+            artifact(tasks.shadowJar)
+        }
+    }
 }

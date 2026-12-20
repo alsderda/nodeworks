@@ -25,8 +25,7 @@ object ProcessingHandlerServerLogic {
         level: ServerLevel,
         self: ProcessingHandlerBlockEntity,
         apiName: String,
-        recipeTag: String = "",
-    ): Boolean = claimedBy(level, self, apiName, parentSnapshot(level, self), recipeTag) != null
+    ): Boolean = claimedBy(level, self, apiName, parentSnapshot(level, self)) != null
 
     /** The parent network as seen from [self]'s back face. */
     fun parentSnapshot(level: ServerLevel, self: ProcessingHandlerBlockEntity): damien.nodeworks.network.NetworkSnapshot =
@@ -35,15 +34,12 @@ object ProcessingHandlerServerLogic {
     /** Who else handles [apiName] on the parent network: a short player-facing label,
      *  or null when nobody does. Both Handler kinds and both of their pickers decide
      *  "can I take this set" through this one check. [parentSnapshot] is passed in so
-     *  a GUI asking about every set on a network walks it once, not once per set.
-     *  [recipeTag] is the set's tag, so a set a tag-mode Handler already runs counts
-     *  as taken. */
+     *  a GUI asking about every set on a network walks it once, not once per set. */
     fun claimedBy(
         level: ServerLevel,
         self: ProcessingHandlerBlockEntity,
         apiName: String,
         parentSnapshot: damien.nodeworks.network.NetworkSnapshot,
-        recipeTag: String = "",
     ): String? {
         // Lua handlers registered on any terminal of the parent network.
         val hasLuaHandler = parentSnapshot.terminalPositions.any { terminalPos ->
@@ -55,37 +51,15 @@ object ProcessingHandlerServerLogic {
         // handler itself, re-binding to the same recipe is fine.
         val networkId = parentSnapshot.networkId ?: return null
         val registry = damien.nodeworks.script.cpu.BlockHandlerRegistry
-        val byName = registry.find(networkId, apiName)
-        if (byName != null) {
-            return if (byName == self.blockPos) null else "a handler at ${byName.x}, ${byName.y}, ${byName.z}"
-        }
-        val byTag = registry.findTag(networkId, recipeTag) ?: return null
-        if (byTag == self.blockPos) return null
-        return "a handler at ${byTag.x}, ${byTag.y}, ${byTag.z} (tag $recipeTag)"
-    }
-
-    /** Set name -> tag for the sets in the network's own storage. A tag claims only
-     *  these, a copy an antenna brings in is handled on its own network. Claim checks
-     *  take the tag from here, never from whichever copy discovery found first. */
-    fun localRecipeTags(parentSnapshot: damien.nodeworks.network.NetworkSnapshot): Map<String, String> {
-        val tags = HashMap<String, String>()
-        for (snapshot in parentSnapshot.processingApis) {
-            if (snapshot.remoteNetworkId != null || snapshot.remoteDimension != null || snapshot.remoteTerminalPositions != null) continue
-            for (api in snapshot.apis) if (api.recipeTag.isNotEmpty()) tags.putIfAbsent(api.name, api.recipeTag)
-        }
-        return tags
-    }
-
-    /** Who else owns the recipe tag [recipeTag] on the parent network, or null. Only
-     *  one tag-mode Handler per network may own a tag. */
-    fun tagClaimedBy(
-        self: ProcessingHandlerBlockEntity,
-        recipeTag: String,
-        parentSnapshot: damien.nodeworks.network.NetworkSnapshot,
-    ): String? {
-        val owner = damien.nodeworks.script.cpu.BlockHandlerRegistry.findTag(parentSnapshot.networkId, recipeTag) ?: return null
-        if (owner == self.blockPos) return null
-        return "a handler at ${owner.x}, ${owner.y}, ${owner.z}"
+        val bound = registry.findBound(networkId, apiName)
+        if (bound != null) return if (bound == self.blockPos) null else "a handler at ${bound.x}, ${bound.y}, ${bound.z}"
+        // A Handler whose own rule picked the set (an add-on's tag, say). A name binding
+        // would outrank it, but taking a running set away needs the player to say so
+        // there, so it counts as taken here too.
+        val derived = registry.findDerived(networkId, apiName) ?: return null
+        if (derived == self.blockPos) return null
+        val note = (level.getBlockEntity(derived) as? ProcessingHandlerBlockEntity)?.derivedClaimNote(apiName).orEmpty()
+        return "a handler at ${derived.x}, ${derived.y}, ${derived.z}" + if (note.isEmpty()) "" else " ($note)"
     }
 
     /**
@@ -111,7 +85,7 @@ object ProcessingHandlerServerLogic {
         val match = parentSnapshot.processingApis
             .flatMap { it.apis }
             .firstOrNull { it.name == apiName } ?: return
-        if (claimedBy(level, self, apiName, parentSnapshot, localRecipeTags(parentSnapshot)[apiName] ?: "") != null) return
+        if (claimedBy(level, self, apiName, parentSnapshot) != null) return
         self.bindToProcessingSet(apiName, match.inputs)
     }
 
@@ -127,10 +101,9 @@ object ProcessingHandlerServerLogic {
             level, entity.blockPos.relative(entity.backFace),
         )
         val allOnNetwork = parentSnapshot.processingApis.flatMap { it.apis }
-        val localTags = localRecipeTags(parentSnapshot)
         val available = allOnNetwork
             .filter { it.name != entity.processingApiName }
-            .filter { claimedBy(level, entity, it.name, parentSnapshot, localTags[it.name] ?: "") == null }
+            .filter { claimedBy(level, entity, it.name, parentSnapshot) == null }
             .map { ProcessingHandlerOpenData.AvailableSet(it.name, it.inputs, it.outputs) }
         val boundOnNetwork = allOnNetwork.firstOrNull { it.name == entity.processingApiName }
         val boundSet = boundOnNetwork?.let {

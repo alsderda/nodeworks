@@ -37,7 +37,7 @@ import java.util.function.Consumer
  * itemId+count storage is still read from old save files via the v1 reader
  * in [getInputs] / [getOutputs] for backward compatibility.
  */
-class ProcessingSet(properties: Properties) : Item(properties) {
+open class ProcessingSet(properties: Properties) : Item(properties) {
 
     override fun use(level: Level, player: Player, hand: InteractionHand): InteractionResult {
         tryResetConfig(level, player, hand)?.let { return it }
@@ -60,8 +60,6 @@ class ProcessingSet(properties: Properties) : Item(properties) {
                 fuzzy = isFuzzy(stack),
                 serial = isSerial(stack),
                 metadataAny = isMetadataAny(stack),
-                recipeTag = getRecipeTag(stack),
-                tagSuggestions = damien.nodeworks.screen.RecipeTagSuggestions.forPlayer(serverPlayer),
             ),
             ProcessingSetOpenData.STREAM_CODEC,
             { syncId, inv, p -> ProcessingSetScreenHandler.createHandheld(syncId, inv, hand, stack) }
@@ -86,9 +84,6 @@ class ProcessingSet(properties: Properties) : Item(properties) {
                 tooltip.accept(Component.literal("  Optional: " + optional.joinToString { it.stack.hoverName.string })
                     .withStyle(ChatFormatting.DARK_GRAY))
             }
-        }
-        getRecipeTag(stack).takeIf { it.isNotEmpty() }?.let { recipeTag ->
-            tooltip.accept(Component.literal("  Tag: $recipeTag").withStyle(ChatFormatting.DARK_GRAY))
         }
         if (isMetadataAny(stack)) {
             tooltip.accept(Component.literal("  Metadata: Any").withStyle(ChatFormatting.DARK_GRAY))
@@ -164,7 +159,15 @@ class ProcessingSet(properties: Properties) : Item(properties) {
         private const val SERIAL_KEY = "serial"
         private const val FUZZY_KEY = "fuzzy"
         private const val METADATA_ANY_KEY = "metadataAny"
-        private const val RECIPE_TAG_KEY = "recipeTag"
+
+        /** Every key the recipe itself is stored under. Anything else in a set's custom
+         *  data belongs to someone else (an add-on's setting, a setting from an older
+         *  build) and survives a re-save in the editor. */
+        private val RECIPE_KEYS = setOf(
+            INPUTS_V2_KEY, OUTPUTS_V2_KEY, INPUTS_KEY, INPUT_COUNTS_KEY, INPUT_SLOTS_KEY,
+            OUTPUTS_KEY, OUTPUT_COUNTS_KEY, OUTPUT_SLOTS_KEY, NAME_KEY, TIMEOUT_KEY,
+            SERIAL_KEY, FUZZY_KEY, METADATA_ANY_KEY,
+        )
         /** A set holds up to 27 inputs on a 3 wide by 9 tall grid and up to 9 outputs. Cards
          *  saved before the grid grew use positions 0 to 8 and 0 to 2 and load unchanged. */
         const val INPUT_COLS = 3
@@ -253,14 +256,6 @@ class ProcessingSet(properties: Properties) : Item(properties) {
             return customData.copyTag().getBooleanOr(METADATA_ANY_KEY, false)
         }
 
-        /** The player's tag for this set, such as `smelting`, or empty for none. A
-         *  Multi-Processing Handler in tag mode handles every set carrying its tag.
-         *  Not part of the recipe id: retagging a set keeps every binding it has. */
-        fun getRecipeTag(stack: ItemStack): String {
-            val customData = stack.get(DataComponents.CUSTOM_DATA) ?: return ""
-            return RecipeTags.normalize(customData.copyTag().getStringOr(RECIPE_TAG_KEY, ""))
-        }
-
         /**
          * Convert an item id into a camelCase Lua identifier:
          * `minecraft:copper_ingot` → `copperIngot`. Delegates to
@@ -304,10 +299,12 @@ class ProcessingSet(properties: Properties) : Item(properties) {
             outputPositions: IntArray? = null,
             registryAccess: net.minecraft.core.HolderLookup.Provider,
             metadataAny: Boolean = false,
-            recipeTag: String = "",
         ) {
             val ops = RegistryOps.create(NbtOps.INSTANCE, registryAccess)
-            val tag = CompoundTag()
+            // Keys the recipe doesn't own stay, so re-saving a set never drops an add-on's
+            // setting on it, nor one an older build wrote.
+            val tag = stack.get(DataComponents.CUSTOM_DATA)?.copyTag() ?: CompoundTag()
+            for (key in RECIPE_KEYS) tag.remove(key)
             tag.putString(NAME_KEY, name)
 
             tag.put(INPUTS_V2_KEY, encodeIngredients(inputs, inputPositions, ops))
@@ -317,7 +314,6 @@ class ProcessingSet(properties: Properties) : Item(properties) {
             tag.putBoolean(SERIAL_KEY, serial)
             tag.putBoolean(FUZZY_KEY, fuzzy)
             if (metadataAny) tag.putBoolean(METADATA_ANY_KEY, true)
-            RecipeTags.normalize(recipeTag).takeIf { it.isNotEmpty() }?.let { tag.putString(RECIPE_TAG_KEY, it) }
             stack.set(DataComponents.CUSTOM_DATA, CustomData.of(tag))
         }
 

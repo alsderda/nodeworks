@@ -19,7 +19,7 @@ import net.minecraft.world.level.block.state.BlockState
  * The Processing Handler that owns many sets. Same shape, faces, placement and
  * micro-network as [ProcessingHandlerBlock], only the entity and the menu differ.
  */
-class MultiProcessingHandlerBlock(properties: Properties) : ProcessingHandlerBlock(properties) {
+open class MultiProcessingHandlerBlock(properties: Properties) : ProcessingHandlerBlock(properties) {
 
     companion object {
         val CODEC: MapCodec<MultiProcessingHandlerBlock> = simpleCodec(::MultiProcessingHandlerBlock)

@@ -56,28 +56,6 @@ A ticked recipe that is later removed from Processing Storage stays in the
 list marked as missing, so you can untick it. It comes back to life if the
 Set returns.
 
-## Tags mode
-
-The button next to the search box switches the Handler between **Recipes**
-and **Tags**. In Tags mode the list shows the
-[recipe tags](./recipe_sets.md#recipe-tags) on the parent network instead of
-the recipes, each with how many Processing Sets carry it. Click a tag and the
-Handler takes every Set with that tag, including Sets you tag and add later,
-with no trip back to the GUI.
-
-Once a tag is picked, the search box shows the tag instead, and the list shows
-every Set carrying it, drawn as in Recipes mode. Click the tag at the top to drop
-it and pick another.
-
-- A Handler in Tags mode handles one tag.
-- Only one Handler per network can own a tag. A tag another Handler owns is greyed out.
-- A Set run through a tag can't be ticked on its own anywhere else, so no Set is
-  picked twice.
-- A Set ticked on a Handler in Recipes mode, or claimed by a script, before the tag
-  was taken stays with that owner. It shows greyed in the tag's list.
-- Each mode keeps its own choice, so switching back and forth loses nothing.
-  Only the shown mode is active.
-
 ## Channels
 
 One input channel and one output channel, shared by every recipe.
@@ -101,11 +79,9 @@ If you want to change this you can press the **Parallel** toggle switch which le
 
 ![](../assets/images/parallel_toggle.png)
 
-## Distributed Mode
+## Sharing Batches Over Machines
 
-By default each craft is shared out over every machine behind the input cards, so 40 batches on eight furnaces cook five apiece. A batch is never split across two machines, and machines on higher-priority cards fill first.
-
-Some machines run a large batch at once. Spreading one recipe over two of them gains nothing, and it is better if each runs a different recipe. Turn the **Distributed** toggle off and a craft fills one machine before the next gets any, choosing a machine no craft is running in first. With **Parallel** on as well, a second recipe then goes to a second machine instead of queuing behind the first.
+Each craft is shared out over every machine behind the input cards, so 40 batches on eight furnaces cook five apiece. A batch is never split across two machines, and machines on higher-priority cards fill first.
 
 ## Compared to the Processing Handler
 
