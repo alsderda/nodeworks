@@ -19,29 +19,25 @@ import net.minecraft.world.level.storage.ValueOutput
  * check all ask [boundSetNames] and [handles], the same questions they ask the
  * single Handler, so the two kinds cannot answer differently.
  */
-open class MultiProcessingHandlerBlockEntity(
-    type: net.minecraft.world.level.block.entity.BlockEntityType<*>,
+class MultiProcessingHandlerBlockEntity(
     pos: BlockPos,
     state: BlockState,
-) : ProcessingHandlerBlockEntity(type, pos, state) {
-
-    constructor(pos: BlockPos, state: BlockState) : this(ModBlockEntities.MULTI_PROCESSING_HANDLER, pos, state)
+) : ProcessingHandlerBlockEntity(ModBlockEntities.MULTI_PROCESSING_HANDLER, pos, state) {
 
     private val boundSets = LinkedHashSet<String>()
 
     /**
-     * Settings an earlier build of this fork saved here and Nodeworks no longer reads
-     * (Tags mode, its tag, the Distributed toggle). They now belong to Advanced Nodes'
-     * Advanced Multi-Processing Handler, which reads them under the same keys. Kept and
-     * written back untouched until the player upgrades the block or clears them.
+     * Settings an earlier build of this fork saved here and this build no longer reads
+     * (Tags mode, its tag, the Distributed toggle). Kept and written back untouched, so
+     * loading a world in this build never loses them.
      *
      * A Handler saved in Tags mode stays dormant here: its Recipes list was hidden while
      * the tag ran, so it binds nothing until the player picks a set, which clears the
      * old mode, see [bindSet].
      */
-    protected var legacyTagMode: Boolean? = null
-    protected var legacyRecipeTag: String? = null
-    protected var legacyDistributed: Boolean? = null
+    private var legacyTagMode: Boolean? = null
+    private var legacyRecipeTag: String? = null
+    private var legacyDistributed: Boolean? = null
 
     /** The tag of an old Tags-mode save this Handler is dormant for, empty when it isn't. */
     val legacyTag: String
@@ -71,9 +67,6 @@ open class MultiProcessingHandlerBlockEntity(
     override fun boundSetNames(): List<String> = if (legacyTagMode == true) emptyList() else boundSets.toList()
 
     override fun handles(apiName: String): Boolean = legacyTagMode != true && apiName in boundSets
-
-    /** The Diagnostic Tool's binding line, null for the default ("Recipes: n"). */
-    open fun diagnosticBindingLine(): String? = null
 
     /** The Recipes list whatever else is active, for screens that show it. */
     fun savedSetNames(): List<String> = boundSets.toList()
@@ -116,7 +109,7 @@ open class MultiProcessingHandlerBlockEntity(
         markDirtyAndSync()
     }
 
-    protected fun syncRegistry() {
+    private fun syncRegistry() {
         if (level is ServerLevel) damien.nodeworks.script.cpu.BlockHandlerRegistry.syncFromBE(this)
     }
 

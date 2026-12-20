@@ -3,17 +3,15 @@ package damien.nodeworks.script.cpu
 /**
  * Picks the CPU a new craft runs on.
  *
- * Nodeworks decides which CPUs may take a craft: formed, free right now, with room for
- * the craft in an empty buffer and in what its leftovers leave, and in a ticking chunk.
- * Which of those goes first is the [order], largest buffer first by default, so a craft
- * lands where it has the most room. An add-on may install another order through
- * [setOrder], the eligibility rules and the rejection messages stay the same.
+ * A CPU may take a craft when it is formed, free right now, has room for the craft in an
+ * empty buffer and in what its leftovers leave, and sits in a ticking chunk. Of those,
+ * [ORDER] goes first: largest buffer first, so a craft lands where it has the most room.
  *
  * Kept free of block entities so it can be unit-tested without a world.
  */
 object CpuSelection {
 
-    /** What an order looks at for one CPU. [posKey] is the CPU's `BlockPos.asLong()`. */
+    /** What [ORDER] looks at for one CPU. [posKey] is the CPU's `BlockPos.asLong()`. */
     data class Stats(
         val bufferCapacity: Long,
         val throttle: Float,
@@ -22,20 +20,8 @@ object CpuSelection {
     )
 
     /** Largest buffer first, position breaking ties so the same CPU wins every time. */
-    val LARGEST_FIRST: Comparator<Stats> = compareByDescending<Stats> { it.bufferCapacity }
+    val ORDER: Comparator<Stats> = compareByDescending<Stats> { it.bufferCapacity }
         .thenBy { it.posKey }
-
-    @Volatile
-    private var installedOrder: Comparator<Stats> = LARGEST_FIRST
-
-    /** The order [select] tries eligible CPUs in. */
-    val order: Comparator<Stats> get() = installedOrder
-
-    /** Install the order [select] tries CPUs in, null for [LARGEST_FIRST]. The order should
-     *  end in a total tie-break (position) so a selection is repeatable. */
-    fun setOrder(order: Comparator<Stats>?) {
-        installedOrder = order ?: LARGEST_FIRST
-    }
 
     /** One formed CPU as [select] sees it. */
     data class Candidate<T>(
@@ -64,7 +50,7 @@ object CpuSelection {
     const val NOT_TICKING = "The only Crafting CPUs that can fit this craft are in chunks that aren't ticking. Go near them or keep their chunks loaded."
 
     /**
-     * The first candidate in [order] that fits the craft and is accepting, judged by
+     * The first candidate in [ORDER] that fits the craft and is accepting, judged by
      * [check] (count capacity, types capacity). A CPU that would fit when empty but is
      * busy, or whose leftovers leave too little room right now, counts as busy.
      *
@@ -84,8 +70,7 @@ object CpuSelection {
         val busyFitting = ArrayList<T>()
         var feasibleButNotTicking = false
 
-        val order = installedOrder
-        for (c in candidates.sortedWith(compareBy(order) { it.stats })) {
+        for (c in candidates.sortedWith(compareBy(ORDER) { it.stats })) {
             val whenEmpty = check(c.stats.bufferCapacity, c.typesCapacity)
             if (!whenEmpty.ok) {
                 val l = largestRejected

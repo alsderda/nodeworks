@@ -37,7 +37,7 @@ import java.util.function.Consumer
  * itemId+count storage is still read from old save files via the v1 reader
  * in [getInputs] / [getOutputs] for backward compatibility.
  */
-open class ProcessingSet(properties: Properties) : Item(properties) {
+class ProcessingSet(properties: Properties) : Item(properties) {
 
     override fun use(level: Level, player: Player, hand: InteractionHand): InteractionResult {
         tryResetConfig(level, player, hand)?.let { return it }
@@ -161,8 +161,8 @@ open class ProcessingSet(properties: Properties) : Item(properties) {
         private const val METADATA_ANY_KEY = "metadataAny"
 
         /** Every key the recipe itself is stored under. Anything else in a set's custom
-         *  data belongs to someone else (an add-on's setting, a setting from an older
-         *  build) and survives a re-save in the editor. */
+         *  data (such as the `recipeTag` an earlier build of this fork wrote) survives a
+         *  re-save in the editor. */
         private val RECIPE_KEYS = setOf(
             INPUTS_V2_KEY, OUTPUTS_V2_KEY, INPUTS_KEY, INPUT_COUNTS_KEY, INPUT_SLOTS_KEY,
             OUTPUTS_KEY, OUTPUT_COUNTS_KEY, OUTPUT_SLOTS_KEY, NAME_KEY, TIMEOUT_KEY,
@@ -301,8 +301,8 @@ open class ProcessingSet(properties: Properties) : Item(properties) {
             metadataAny: Boolean = false,
         ) {
             val ops = RegistryOps.create(NbtOps.INSTANCE, registryAccess)
-            // Keys the recipe doesn't own stay, so re-saving a set never drops an add-on's
-            // setting on it, nor one an older build wrote.
+            // Keys the recipe doesn't own stay, so re-saving a set never drops a setting
+            // an older build or another mod wrote on it.
             val tag = stack.get(DataComponents.CUSTOM_DATA)?.copyTag() ?: CompoundTag()
             for (key in RECIPE_KEYS) tag.remove(key)
             tag.putString(NAME_KEY, name)

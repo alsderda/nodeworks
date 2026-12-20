@@ -264,9 +264,8 @@ class MultiProcessingHandlerScreen(
             queueTooltip(
                 mouseX, mouseY,
                 "Saved in Tags mode (tag $legacy), which",
-                "Nodeworks no longer runs. Tick a set to",
-                "use this list, or upgrade the block with",
-                "Advanced Nodes to keep the tag.",
+                "this build doesn't run. Tick a set to",
+                "use this list. The old tag stays saved.",
             )
         }
     }

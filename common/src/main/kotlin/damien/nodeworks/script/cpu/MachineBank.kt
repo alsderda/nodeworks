@@ -14,15 +14,8 @@ internal class MachineProbe(val cap: Long, val priority: Int, val hasStorage: Bo
  * The machines of one handler call, probed lazily in priority order. A bank of a thousand
  * furnaces asked for 40 batches probes the first 40 that have room, not all thousand,
  * and gives the same split a full probe would.
- *
- * [spread] off (a handler whose [MachineDispatch] does not spread) gives each machine in order all it has
- * room for before the next gets any, and never waits for peers.
  */
-internal class MachineBank(
-    private val priorities: IntArray,
-    private val spread: Boolean = true,
-    private val probe: (Int) -> MachineProbe,
-) {
+internal class MachineBank(private val priorities: IntArray, private val probe: (Int) -> MachineProbe) {
     private val probes = arrayOfNulls<MachineProbe>(priorities.size)
     /** Machines probed so far, always a prefix of the priority-sorted bank. */
     private var probed = 0
@@ -46,7 +39,7 @@ internal class MachineBank(
             if (shares.all { it == 0L }) break
             // Only defer before the first insert. Once a step has moved anything, finish
             // the dispatch and register its output pull in this same call.
-            if (spread && sent == 0L && waitForPeers != null && shares.any { it > 1L }) {
+            if (sent == 0L && waitForPeers != null && shares.any { it > 1L }) {
                 val blocked = mutableSetOf<Int>()
                 for (i in shares.indices) {
                     val machine = probes[i]!!
@@ -82,8 +75,6 @@ internal class MachineBank(
      * priority. That holds once the probed machines above [ub] have room for every batch,
      * or the rest fit one apiece on probed machines at [ub] that took nothing yet: those
      * come first in order, so the plan's extras go to them before any unprobed machine.
-     * Without [spread] a probed machine at [ub] comes before every unprobed one, so all of
-     * its room counts, whatever it took already.
      */
     private fun probeEnoughFor(left: Long) {
         var countedUb: Int? = null
@@ -94,9 +85,7 @@ internal class MachineBank(
             val r = room(i)
             if (r <= 0L) return
             val p = probes[i]!!.priority
-            if (p > ub) above += r
-            else if (p == ub && !spread) fresh += r
-            else if (p == ub && taken[i] == 0L) fresh++
+            if (p > ub) above += r else if (p == ub && taken[i] == 0L) fresh++
         }
         fun recount() {
             countedUb = if (probed < priorities.size) priorities[probed] else null
@@ -122,7 +111,7 @@ internal class MachineBank(
         val actualPriorities = IntArray(probed) { probes[it]!!.priority }
         // Balanced on what each machine already took this call, so a refusal's
         // leftovers even out the survivors instead of piling onto the first.
-        return MachineShares.plan(left, room, actualPriorities, taken.copyOf(probed), spread)
+        return MachineShares.plan(left, room, actualPriorities, taken.copyOf(probed))
     }
 }
 

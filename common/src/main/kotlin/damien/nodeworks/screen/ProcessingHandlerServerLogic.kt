@@ -51,15 +51,8 @@ object ProcessingHandlerServerLogic {
         // handler itself, re-binding to the same recipe is fine.
         val networkId = parentSnapshot.networkId ?: return null
         val registry = damien.nodeworks.script.cpu.BlockHandlerRegistry
-        val bound = registry.findBound(networkId, apiName)
-        if (bound != null) return if (bound == self.blockPos) null else "a handler at ${bound.x}, ${bound.y}, ${bound.z}"
-        // A Handler whose own rule picked the set (an add-on's tag, say). A name binding
-        // would outrank it, but taking a running set away needs the player to say so
-        // there, so it counts as taken here too.
-        val derived = registry.findDerived(networkId, apiName) ?: return null
-        if (derived == self.blockPos) return null
-        val note = (level.getBlockEntity(derived) as? ProcessingHandlerBlockEntity)?.derivedClaimNote(apiName).orEmpty()
-        return "a handler at ${derived.x}, ${derived.y}, ${derived.z}" + if (note.isEmpty()) "" else " ($note)"
+        val owner = registry.find(networkId, apiName) ?: return null
+        return if (owner == self.blockPos) null else "a handler at ${owner.x}, ${owner.y}, ${owner.z}"
     }
 
     /**

@@ -32,13 +32,10 @@ import java.util.UUID
  * Connects to the network via laser (Connectable). Adjacent Processing Storage blocks
  * form a cluster, the connected one discovers API cards from the entire cluster.
  */
-open class ProcessingStorageBlockEntity(
-    type: net.minecraft.world.level.block.entity.BlockEntityType<*>,
+class ProcessingStorageBlockEntity(
     pos: BlockPos,
     state: BlockState
-) : BlockEntity(type, pos, state), Container, Connectable {
-
-    constructor(pos: BlockPos, state: BlockState) : this(ModBlockEntities.PROCESSING_STORAGE, pos, state)
+) : BlockEntity(ModBlockEntities.PROCESSING_STORAGE, pos, state), Container, Connectable {
 
     companion object {
         const val TOTAL_SLOTS = 8

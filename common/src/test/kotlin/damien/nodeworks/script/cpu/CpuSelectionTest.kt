@@ -3,7 +3,6 @@ package damien.nodeworks.script.cpu
 import damien.nodeworks.script.cpu.CpuSelection.Candidate
 import damien.nodeworks.script.cpu.CpuSelection.Outcome
 import damien.nodeworks.script.cpu.CpuSelection.Stats
-import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 
@@ -12,35 +11,22 @@ class CpuSelectionTest {
     private fun stats(buffer: Long, throttle: Float = 1.0f, threads: Int = 1, pos: Long = 0L) =
         Stats(buffer, throttle, threads, pos)
 
-    // ---- order --------------------------------------------------------
-
-    @AfterEach
-    fun restoreDefaultOrder() = CpuSelection.setOrder(null)
+    // ---- ORDER --------------------------------------------------------
 
     @Test
     fun defaultOrderIsLargestBufferFirst() {
         val huge = stats(300_000)
         val small = stats(1_000)
         val mid = stats(20_000)
-        assertEquals(listOf(huge, mid, small), listOf(small, huge, mid).sortedWith(CpuSelection.order))
+        assertEquals(listOf(huge, mid, small), listOf(small, huge, mid).sortedWith(CpuSelection.ORDER))
     }
 
     @Test
     fun identicalCpusAreOrderedByPosition() {
         val a = stats(1_000, pos = 5)
         val b = stats(1_000, pos = -3)
-        assertEquals(listOf(b, a), listOf(a, b).sortedWith(CpuSelection.order))
-        assertEquals(listOf(b, a), listOf(b, a).sortedWith(CpuSelection.order))
-    }
-
-    @Test
-    fun installedOrderIsUsedAndNullRestoresTheDefault() {
-        val cpus = listOf(cpu("huge", 300_000), cpu("small", 1_000))
-        assertEquals(Outcome.Chosen("huge"), CpuSelection.select(cpus, needs(64)))
-        CpuSelection.setOrder(compareBy<Stats> { it.bufferCapacity }.thenBy { it.posKey })
-        assertEquals(Outcome.Chosen("small"), CpuSelection.select(cpus, needs(64)))
-        CpuSelection.setOrder(null)
-        assertEquals(Outcome.Chosen("huge"), CpuSelection.select(cpus, needs(64)))
+        assertEquals(listOf(b, a), listOf(a, b).sortedWith(CpuSelection.ORDER))
+        assertEquals(listOf(b, a), listOf(b, a).sortedWith(CpuSelection.ORDER))
     }
 
     // ---- select ---------------------------------------------------------

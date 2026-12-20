@@ -255,8 +255,8 @@ class DiagnosticToolItem(properties: Properties) : Item(properties) {
                     }
                 }
                 is damien.nodeworks.block.entity.MultiProcessingHandlerBlockEntity -> {
-                    val names = (entity.boundSetNames() + entity.derivedSetNames()).distinct()
-                    details.add(entity.diagnosticBindingLine() ?: when {
+                    val names = entity.boundSetNames()
+                    details.add(when {
                         entity.legacyTag.isNotEmpty() -> "Idle: old Tags mode (tag ${entity.legacyTag})"
                         names.isEmpty() -> "Not bound"
                         else -> "Recipes: ${names.size}"
