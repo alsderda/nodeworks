@@ -92,11 +92,8 @@ is already running, so calling it repeatedly is safe. `:stop()` stops ticking
 but keeps all configuration, so a later `:start()` resumes the same chain
 including any round robin cursor position.
 
-Presets spread themselves out: a started preset makes its first run on whichever
-of the next `:every` ticks the fewest other presets with the same interval run on.
-A script that starts fifty stockers at once has them take turns across the
-second instead of all running on the same tick, so there is no need to stagger
-`:start()` calls by hand.
+You can call `:start()` on all your presets at once. Nodeworks spreads their
+first runs across the interval you set with `:every()`.
 
 <LuaCode>
 ```lua

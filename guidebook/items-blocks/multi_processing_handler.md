@@ -79,9 +79,10 @@ If you want to change this you can press the **Parallel** toggle switch which le
 
 ![](../assets/images/parallel_toggle.png)
 
-## Sharing Batches Over Machines
+## Sharing batches
 
-Each craft is shared out over every machine behind the input cards, so 40 batches on eight furnaces cook five apiece. A batch is never split across two machines, and machines on higher-priority cards fill first.
+Eight furnaces can smelt 40 batches in parallel, five each. The Handler
+keeps each batch together and fills higher-priority machines first.
 
 ## Compared to the Processing Handler
 

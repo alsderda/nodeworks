@@ -113,12 +113,9 @@ Co-Processor faces to crank the speed.
 
 ## Multiple CPUs
 
-With several CPUs on one network, each craft goes to the **largest idle CPU
-whose buffer can hold it**, right now. A CPU still holding leftovers that leave
-too little room counts as busy, and a CPU in a chunk that isn't ticking is
-skipped. When no CPU can take the craft, the request says why: every CPU that
-fits is busy, the ones that fit aren't ticking, or how much more room the
-largest CPU would need.
+By default, Nodeworks picks the largest idle CPU with enough free space.
+If a CPU looks idle but gets skipped, check its buffer for leftover items
+and make sure its chunk is ticking.
 
 ## Recipes
 
