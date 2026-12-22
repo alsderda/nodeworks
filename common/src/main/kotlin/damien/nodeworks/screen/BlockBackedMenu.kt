@@ -1,6 +1,7 @@
 package damien.nodeworks.screen
 
 import net.minecraft.core.BlockPos
+import net.minecraft.world.entity.player.Player
 
 /**
  * Marker for menus whose lifetime is tied to a specific block in the world. The
@@ -22,3 +23,9 @@ interface BlockBackedMenu {
      *  linked controller), in which case the break-event listener skips it. */
     val blockBackingPos: BlockPos?
 }
+
+/** Whether this player may change the block at [pos] through its GUI: it's the one they
+ *  have open, they're in range and not a spectator. Settings payloads name the block
+ *  themselves, so a client could otherwise change any block nearby. */
+fun Player.hasOpen(pos: BlockPos): Boolean =
+    !isSpectator && blockPosition().closerThan(pos, 8.0) && (containerMenu as? BlockBackedMenu)?.blockBackingPos == pos
