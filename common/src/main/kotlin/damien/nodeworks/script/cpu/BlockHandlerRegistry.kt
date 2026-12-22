@@ -1,6 +1,7 @@
 package damien.nodeworks.script.cpu
 
 import net.minecraft.core.BlockPos
+import net.minecraft.core.GlobalPos
 import java.util.UUID
 
 /**
@@ -22,15 +23,16 @@ import java.util.UUID
 object BlockHandlerRegistry {
 
     /** networkId -> (apiName -> handler position). The outer map is sparse;
-     *  only networks that actually host a bound Handler get an entry. */
-    private val byNetwork: MutableMap<UUID, MutableMap<String, BlockPos>> = HashMap()
+     *  only networks that actually host a bound Handler get an entry. The
+     *  dimension tells apart Handlers at the same coordinates in two worlds. */
+    private val byNetwork: MutableMap<UUID, MutableMap<String, GlobalPos>> = HashMap()
 
     /** Register or update a Handler at [handlerPos] on [networkId] bound to
      *  [apiName]. If another entry already exists for the same key it is
      *  replaced - the BE's bind logic + claim coordination is the gate that
      *  decides whether a duplicate bind should have been allowed at all. */
     @Synchronized
-    fun register(networkId: UUID, apiName: String, handlerPos: BlockPos) {
+    fun register(networkId: UUID, apiName: String, handlerPos: GlobalPos) {
         if (apiName.isEmpty()) return
         byNetwork.getOrPut(networkId) { HashMap() }[apiName] = handlerPos
     }
@@ -50,7 +52,7 @@ object BlockHandlerRegistry {
      *  if the BE is mid-removal). O(n) over registered handlers but n is the
      *  count of bound block handlers across all networks - tiny in practice. */
     @Synchronized
-    fun unregisterByPos(handlerPos: BlockPos) {
+    fun unregisterByPos(handlerPos: GlobalPos) {
         val emptied = mutableListOf<UUID>()
         for ((netId, inner) in byNetwork) {
             inner.entries.removeIf { it.value == handlerPos }
@@ -64,7 +66,7 @@ object BlockHandlerRegistry {
     @Synchronized
     fun find(networkId: UUID?, apiName: String): BlockPos? {
         if (networkId == null) return null
-        return byNetwork[networkId]?.get(apiName)
+        return byNetwork[networkId]?.get(apiName)?.pos()
     }
 
     /** Snapshot of every (apiName -> pos) entry on [networkId]. Returns an
@@ -73,7 +75,7 @@ object BlockHandlerRegistry {
     @Synchronized
     fun handlersOnNetwork(networkId: UUID?): Map<String, BlockPos> {
         if (networkId == null) return emptyMap()
-        return byNetwork[networkId]?.toMap() ?: emptyMap()
+        return byNetwork[networkId]?.mapValues { it.value.pos() } ?: emptyMap()
     }
 
     /** Wipe the whole registry. Called on server stop so a re-login starts
@@ -95,7 +97,8 @@ object BlockHandlerRegistry {
      */
     @Synchronized
     fun syncFromBE(handler: damien.nodeworks.block.entity.ProcessingHandlerBlockEntity) {
-        val pos = handler.blockPos
+        val level = handler.level ?: return
+        val pos = GlobalPos.of(level.dimension(), handler.blockPos)
         unregisterByPos(pos)
         val netId = handler.networkId ?: return
         for (name in handler.boundSetNames()) register(netId, name, pos)

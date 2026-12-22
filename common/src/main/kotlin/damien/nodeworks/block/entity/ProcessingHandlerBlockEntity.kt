@@ -353,7 +353,9 @@ open class ProcessingHandlerBlockEntity(
             // Drop the index entry by position so we don't leave a stale
             // mapping behind even if the BE's networkId was already cleared
             // mid-removal.
-            damien.nodeworks.script.cpu.BlockHandlerRegistry.unregisterByPos(worldPosition)
+            damien.nodeworks.script.cpu.BlockHandlerRegistry.unregisterByPos(
+                net.minecraft.core.GlobalPos.of(lvl.dimension(), worldPosition),
+            )
         }
         super.setRemoved()
     }
