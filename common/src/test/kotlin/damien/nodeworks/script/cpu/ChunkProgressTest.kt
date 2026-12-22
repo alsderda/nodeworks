@@ -24,7 +24,7 @@ class ChunkProgressTest {
 
     @Test
     fun reloadMidBatchKeepsTheBatchesLeft() {
-        // Issue #1: five batches, two done, the third in the machine when the world saves.
+        // Five batches, two done, the third in the machine when the world saves.
         // The saved record comes back as is, so the batch in the machine counts and two
         // more follow, instead of the op ending after the current batch.
         val saved = ChunkProgress(total = 5L, done = 2L, inFlight = 1L)

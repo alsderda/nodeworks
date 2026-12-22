@@ -2216,7 +2216,6 @@ class ScriptEngine(
                     )
                 }
 
-
                 /** Post-callback cleanup: anything the user's handler didn't drain from
                  *  the CPU buffer is dropped at the CPU's position and an error is
                  *  surfaced through [CraftingCoreBlockEntity.lastFailureReason] (the same

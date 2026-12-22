@@ -56,8 +56,8 @@ object CpuSelection {
      *
      * A CPU whose chunk isn't ticking is skipped. When nothing is chosen, the reason is
      * [ALL_BUSY] if a busy CPU could fit the craft, [NOT_TICKING] if only CPUs in
-     * non-ticking chunks could, otherwise the rejection of the largest CPU (count capacity, then types capacity),
-     * the most useful upgrade advice for the player.
+     * non-ticking chunks could, otherwise the rejection of the largest CPU (count capacity,
+     * then types capacity), the most useful upgrade advice for the player.
      */
     fun <T> select(
         candidates: List<Candidate<T>>,

@@ -266,8 +266,7 @@ object CraftTreeBuilder {
             // Processing APIs can yield >1 per batch (e.g. a smelting handler that produces
             // 9 nuggets per ingot). Round request up to a whole batch, same as Instruction Sets.
             // A set can make two variants of one item (Strength and Healing potions), so a
-            // request with components matches the output with the same components. Any
-            // other guaranteed output, the other variant included, is a byproduct below.
+            // request with components matches the output with the same components.
             val requestedHash = if (componentsPatch.size() > 0) damien.nodeworks.script.BufferKey.componentsHash(componentsPatch) else null
             val matchingOutput =
                 requestedHash?.let { h ->
