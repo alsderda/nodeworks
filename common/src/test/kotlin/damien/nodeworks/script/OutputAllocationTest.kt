@@ -28,7 +28,7 @@ class OutputAllocationTest {
 
     @Test
     fun `two operations finishing together are never filed as one with a bonus`() {
-        // The case the old per-poll split got wrong: 2 dust found, 4 still owed.
+        // 2 dust found, 4 still owed.
         val plan = OutputAllocation.allocate(2, listOf(live(4, 4)))
         assertEquals(listOf(Share(2, 0)), plan.shares)
     }

@@ -8,35 +8,16 @@ import org.junit.jupiter.api.Test
 
 class CpuSelectionTest {
 
-    private fun stats(buffer: Long, throttle: Float = 1.0f, threads: Int = 1, pos: Long = 0L) =
-        Stats(buffer, throttle, threads, pos)
+    private fun stats(buffer: Long, pos: Long = 0L) = Stats(buffer, pos)
 
-    // ---- ORDER ----------------------------------------------------------
+    // ---- ORDER --------------------------------------------------------
 
     @Test
-    fun smallestBufferComesFirst() {
+    fun orderIsLargestBufferFirst() {
         val huge = stats(300_000)
         val small = stats(1_000)
         val mid = stats(20_000)
-        assertEquals(listOf(small, mid, huge), listOf(huge, small, mid).sortedWith(CpuSelection.ORDER))
-    }
-
-    @Test
-    fun smallerBufferBeatsFasterCpu() {
-        val bigFast = stats(300_000, throttle = 1.5f, threads = 9)
-        val smallSlow = stats(1_000, throttle = 0.5f, threads = 1)
-        assertEquals(smallSlow, listOf(bigFast, smallSlow).sortedWith(CpuSelection.ORDER).first())
-    }
-
-    @Test
-    fun equalBuffersPreferHigherThrottleThenMoreThreads() {
-        val slow = stats(1_000, throttle = 0.8f, threads = 9, pos = 1)
-        val fastFewThreads = stats(1_000, throttle = 1.2f, threads = 1, pos = 2)
-        val fastManyThreads = stats(1_000, throttle = 1.2f, threads = 5, pos = 3)
-        assertEquals(
-            listOf(fastManyThreads, fastFewThreads, slow),
-            listOf(slow, fastFewThreads, fastManyThreads).sortedWith(CpuSelection.ORDER),
-        )
+        assertEquals(listOf(huge, mid, small), listOf(small, huge, mid).sortedWith(CpuSelection.ORDER))
     }
 
     @Test
@@ -53,14 +34,12 @@ class CpuSelectionTest {
         name: String,
         buffer: Long,
         types: Int = 64,
-        throttle: Float = 1.0f,
-        threads: Int = 1,
         pos: Long = 0L,
         countUsed: Long = 0L,
         typesUsed: Int = 0,
         accepting: Boolean = true,
         ticking: Boolean = true,
-    ) = Candidate(name, stats(buffer, throttle, threads, pos), types, countUsed, typesUsed, accepting, ticking)
+    ) = Candidate(name, stats(buffer, pos), types, countUsed, typesUsed, accepting, ticking)
 
     /** A craft that needs [count] items and [types] types of room, with the same
      *  messages [CpuFeasibility.check] gives. */
@@ -73,34 +52,28 @@ class CpuSelectionTest {
     }
 
     @Test
-    fun smallCraftTakesTheSmallestCpuThatFits() {
-        val cpus = listOf(cpu("huge", 300_000), cpu("tiny", 32), cpu("small", 1_000))
+    fun craftTakesTheLargestCpu() {
+        val cpus = listOf(cpu("small", 1_000), cpu("tiny", 32), cpu("huge", 300_000))
+        assertEquals(Outcome.Chosen("huge"), CpuSelection.select(cpus, needs(64)))
+    }
+
+    @Test
+    fun busyLargeCpuFallsThroughToTheNextSize() {
+        val cpus = listOf(cpu("small", 1_000), cpu("big", 300_000, accepting = false))
         assertEquals(Outcome.Chosen("small"), CpuSelection.select(cpus, needs(64)))
-    }
-
-    @Test
-    fun equalBuffersGoToTheFasterCpu() {
-        val cpus = listOf(cpu("slow", 1_000, throttle = 0.7f, pos = 1), cpu("fast", 1_000, throttle = 1.3f, pos = 2))
-        assertEquals(Outcome.Chosen("fast"), CpuSelection.select(cpus, needs(64)))
-    }
-
-    @Test
-    fun busySmallCpuFallsThroughToTheNextSize() {
-        val cpus = listOf(cpu("small", 1_000, accepting = false), cpu("big", 300_000))
-        assertEquals(Outcome.Chosen("big"), CpuSelection.select(cpus, needs(64)))
     }
 
     @Test
     fun leftoversThatLeaveTooLittleRoomSkipTheCpu() {
         // 768 capacity with 2 planks still in it can't take a 768-plank craft right now.
-        val cpus = listOf(cpu("small", 768, countUsed = 2, typesUsed = 1), cpu("big", 300_000))
-        assertEquals(Outcome.Chosen("big"), CpuSelection.select(cpus, needs(768)))
+        val cpus = listOf(cpu("small", 768, countUsed = 2, typesUsed = 1), cpu("mid", 800))
+        assertEquals(Outcome.Chosen("mid"), CpuSelection.select(cpus, needs(768)))
     }
 
     @Test
     fun leftoversThatLeaveEnoughRoomKeepTheCpu() {
-        val cpus = listOf(cpu("small", 1_000, countUsed = 2, typesUsed = 1), cpu("big", 300_000))
-        assertEquals(Outcome.Chosen("small"), CpuSelection.select(cpus, needs(768)))
+        val cpus = listOf(cpu("big", 1_000, countUsed = 2, typesUsed = 1), cpu("small", 800))
+        assertEquals(Outcome.Chosen("big"), CpuSelection.select(cpus, needs(768)))
     }
 
     @Test
@@ -123,10 +96,10 @@ class CpuSelectionTest {
 
     @Test
     fun equalBufferRejectionComesFromTheCpuWithMoreTypes() {
-        // The faster CPU sorts first but holds more types, its reason is the useful one.
+        // Equal buffers, the one holding more types gives the useful reason.
         val cpus = listOf(
-            cpu("fast16", 1_000, types = 16, throttle = 1.3f, pos = 1),
-            cpu("slow12", 1_000, types = 12, throttle = 0.7f, pos = 2),
+            cpu("types16", 1_000, types = 16, pos = 1),
+            cpu("types12", 1_000, types = 12, pos = 2),
         )
         assertEquals(Outcome.Rejected<String>("needs 17 types, holds 16"), CpuSelection.select(cpus, needs(64, types = 17)))
     }
@@ -138,8 +111,8 @@ class CpuSelectionTest {
 
     @Test
     fun cpuInNonTickingChunkIsSkipped() {
-        val cpus = listOf(cpu("farSmall", 1_000, ticking = false), cpu("big", 300_000))
-        assertEquals(Outcome.Chosen("big"), CpuSelection.select(cpus, needs(64)))
+        val cpus = listOf(cpu("small", 1_000), cpu("farBig", 300_000, ticking = false))
+        assertEquals(Outcome.Chosen("small"), CpuSelection.select(cpus, needs(64)))
     }
 
     @Test
@@ -164,7 +137,7 @@ class CpuSelectionTest {
             cpu("fullSmall", 2_000, countUsed = 1_990, typesUsed = 1),
         )
         assertEquals(
-            Outcome.Rejected<String>(CpuSelection.ALL_BUSY, listOf("busySmall", "fullSmall", "busyBig")),
+            Outcome.Rejected<String>(CpuSelection.ALL_BUSY, listOf("busyBig", "fullSmall", "busySmall")),
             CpuSelection.select(cpus, needs(64)),
         )
     }

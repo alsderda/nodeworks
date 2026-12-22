@@ -34,8 +34,7 @@ class CpuFeasibilityPeakTest {
             children = children,
         )
 
-    /** The stabilizer ×40 tree from the reported failure, counts taken from the
-     *  player's Instruction Sets. The CPU in the world save holds 3840 items. */
+    /** A stabilizer ×40 tree, too big for a CPU that holds 3840 items. */
     private fun stabilizerTree(): CraftTreeNode = craft(
         "nodeworks:stabilizer", 40,
         listOf(
@@ -60,8 +59,7 @@ class CpuFeasibilityPeakTest {
     @Test
     fun stabilizerTreeNeedsEveryLeafInTheBufferAtOnce() {
         // The CPU pulls every ingredient at the start, so the buffer must hold all
-        // 5000 leaf items together. The old check only saw the largest node (3240
-        // ice) and let this through to fail on the CPU.
+        // 5000 leaf items together, not just the largest node (3240 ice).
         assertEquals(5000L, CpuFeasibility.peakBufferCount(stabilizerTree()))
         val result = CpuFeasibility.check(stabilizerTree(), 3840L, 87)
         assertFalse(result.ok)

@@ -111,25 +111,7 @@ open class ProcessingHandlerBlockEntity(
     open fun boundSetNames(): List<String> =
         if (processingApiName.isEmpty()) emptyList() else listOf(processingApiName)
 
-    /** Whether this Handler runs the set [apiName], whose recipe tag is [recipeTag]. Only
-     *  a Multi-Processing Handler in tag mode reads the tag. */
-    open fun handles(apiName: String, recipeTag: String = ""): Boolean = apiName.isNotEmpty() && apiName == processingApiName
-
-    /** Recipe tags this Handler answers for: every set carrying one is its own, unless
-     *  another Handler is bound to that set by name. Empty except for a Multi-Processing
-     *  Handler in tag mode, which has at most one. */
-    open fun boundRecipeTags(): List<String> = emptyList()
-
-    /** [handles] for a set known only by name: a tag-mode Handler looks the set's tag up
-     *  on its parent network. For the rare caller that has no set at hand. */
-    fun handlesNamed(apiName: String): Boolean {
-        if (handles(apiName)) return true
-        if (boundRecipeTags().isEmpty()) return false
-        val serverLevel = level as? net.minecraft.server.level.ServerLevel ?: return false
-        val snapshot = damien.nodeworks.network.NetworkDiscovery.discoverNetwork(serverLevel, blockPos.relative(backFace), 20L)
-        val tag = snapshot.findProcessingApiByName(apiName)?.api?.recipeTag ?: return false
-        return handles(apiName, tag)
-    }
+    open fun handles(apiName: String): Boolean = apiName.isNotEmpty() && apiName == processingApiName
 
     /** False for a Handler whose binding is a list, so the single-set bind and
      *  channel paths below leave it alone even if a stale packet reaches them. */
@@ -138,11 +120,6 @@ open class ProcessingHandlerBlockEntity(
     /** True for a Handler that takes one job at a time. The executor then reserves it
      *  for the op using it, see [damien.nodeworks.script.cpu.HandlerReservations]. */
     open val exclusiveUse: Boolean get() = false
-
-    /** True when a call shares its batches out over every machine behind the input cards.
-     *  False fills one machine before the next gets any, see
-     *  [damien.nodeworks.script.cpu.BlockProcessingHandler.invokeBatches]. */
-    open val distributed: Boolean get() = true
 
     /** Per-input-variant channel. Keyed on [damien.nodeworks.script.BufferKey.Key]
      *  so the same recipe can bind different channels to different variants of
@@ -376,7 +353,9 @@ open class ProcessingHandlerBlockEntity(
             // Drop the index entry by position so we don't leave a stale
             // mapping behind even if the BE's networkId was already cleared
             // mid-removal.
-            damien.nodeworks.script.cpu.BlockHandlerRegistry.unregisterByPos(worldPosition)
+            damien.nodeworks.script.cpu.BlockHandlerRegistry.unregisterByPos(
+                net.minecraft.core.GlobalPos.of(lvl.dimension(), worldPosition),
+            )
         }
         super.setRemoved()
     }

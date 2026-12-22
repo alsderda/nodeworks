@@ -46,18 +46,12 @@ the recipe accepts any item from the same tag as the pinned ingredient,
 so an oak plank slot will happily use birch, spruce, or anything else in
 `#minecraft:planks`. Turn it off to lock the recipe to exact item ids.
 
-Below it sits the **Metadata** toggle:
+**Metadata: Exact** is the default. A plain ingredient can use a worn tool,
+but your renamed or enchanted tools stay safe.
 
-- **Metadata: Exact** (the default, and how older Sets read): an ingredient
-  only takes copies whose data matches. A plain ingredient takes plain or worn
-  copies, so enchanted, renamed or otherwise changed items stay in storage.
-- **Metadata: Any**: an ingredient takes any copy of its item, whatever data it
-  carries. Use it when a mod puts data on every item, like stats on seeds. Data
-  the recipe itself needs, like a patterned banner, still has to match. Each
-  copy keeps its data: the recipe gets the real item, a result the recipe gives
-  data to keeps it, and a craft that fails hands every copy back unchanged. The
-  CPU takes plain copies first. Each kind of copy with different data uses one of
-  the CPU's buffer types, and the craft is checked against that before it starts.
+Choose **Metadata: Any** for items that vary, like seeds with different stats.
+This can use named or enchanted items too. The recipe still checks any data
+it needs, such as a banner pattern.
 
 > **Tip:** JEI's **(+)** recipe-transfer button works on this GUI so you can pick any crafting
 > recipe in JEI and hit (+) to fill the grid in one step
@@ -88,35 +82,22 @@ Right-click to open. The GUI has:
 - **Timeout field**: 0–999 ticks (0 = no timeout). `+` and `-` buttons step by 20, shift-click steps by 100.
 - **Serial toggle**: when on, the CPU won't run this recipe in parallel with
   itself.
-- **Substitutions toggle**: when on, an input filled from a tag recipe (its
-  slot cycles through the tag's members) accepts any item in that tag. Item
-  data (enchantments, names) is left to the Metadata toggle. Off locks the recipe
-  to the exact items shown.
-- **Metadata toggle**: **Exact** (the default, and how older Sets read) matches
-  each input's data exactly. **Any** matches every input by item alone, whatever
-  data a copy carries, and hands the machine the real items. Worn copies are
-  never used. When the copies differ too much for one handler call to take each
-  input from a single kind, the CPU runs the recipe one batch per call.
+- **Substitutions** lets a cycling slot use any item in its tag. Turn it off
+  to require the item shown.
+- **Metadata: Exact** matches the input's data too. **Any** lets the machine
+  use any variant, including named or enchanted items. Neither setting uses
+  worn items.
 - **Clear All**: resets everything.
-- **Tag field**: an optional word such as `smelting` that groups this recipe
-  with others. A [Multi-Processing Handler](./multi_processing_handler.md#tags-mode)
-  in Tags mode handles every Set carrying its tag. Each Set has at most
-  one tag, empty means none. See [Recipe tags](#recipe-tags).
 
 Per-slot counts are adjusted by scrolling over a filled slot (scroll up +1,
 scroll down -1, scroll down at 1 clears).
 
-Right-click a filled output slot with an empty cursor to mark it **optional**
-(shown by a `?` badge). Use it for chance by-products, like a sag mill's bonus
-dusts. A job only waits for the guaranteed outputs. Optional ones go straight
-to network storage whenever they show up. If the bonus is an extra copy of the
-main output, every copy counts toward the guaranteed count first and the rest go
-to storage. The CPU never plans a craft for an optional output, so every set
-keeps at least one guaranteed output. The editor won't mark the last one.
+Right-click an output with an empty cursor to mark it **optional** (?). Use
+this for bonuses like extra dust from a SAG mill. Keep at least one guaranteed
+output. The CPU only plans crafts for guaranteed outputs and never waits for a bonus.
 
-Crafts whose outputs come out of the same block, from one CPU or several, never
-take each other's outputs. Whatever comes out of that block is shared between them,
-oldest craft first, and anything none of them needs goes to network storage.
+If several crafts share an output chest, the oldest gets its items first.
+Extra items go to network storage.
 
 JEI's (+) marks chance outputs for you when the mod's recipe records a
 chance per output. Mods that don't record one need the mark set by hand.
@@ -125,24 +106,6 @@ chance per output. Mods that don't record one need the mark set by hand.
 > knows about (smelting / blasting / modded) is fair game. An input JEI shows several
 > items for, like the sand types in `#minecraft:smelts_to_glass`, is recorded as that
 > tag, so with Substitutions on the recipe uses whichever member you have or can craft.
-
-### Recipe tags
-
-Tags are your own words, written in lowercase letters, digits, `_` and `-`
-(`Smelting` is stored as `smelting`). While you type, the field suggests the
-tags already used on a network, so `sm` offers `smelting` and you don't have
-to spell it out. Pick one with the mouse, the arrow keys and Enter, or Tab.
-To start a new tag, type it and press **+**.
-
-The suggestions come from the network your
-<ItemLink id="portable_inventory_terminal" /> is linked to. Carry one in your
-inventory or its Curios slot, with a Link Crystal for a network in range. With
-none, a **?** next to the **+** says so, and you can still type any tag.
-Tags on Processing Sets in your inventory are suggested too, with or without a
-terminal, so a stack of new Sets can share a tag before any goes into storage.
-
-Changing a Set's tag doesn't change the recipe itself, so Handlers bound to the
-recipe keep it.
 
 ### Deploying it
 

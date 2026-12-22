@@ -321,7 +321,7 @@ class ScriptEngine(
     fun handlerFor(apiName: String, api: damien.nodeworks.block.entity.ProcessingStorageBlockEntity.ProcessingApiInfo?): ResolvedHandler? {
         processingHandlers[apiName]?.let { return ResolvedHandler(it, null) }
         if (api == null || recipeRules.isEmpty()) return null
-        if (damien.nodeworks.script.cpu.BlockHandlerRegistry.find(networkSnapshot?.networkId, apiName, api.recipeTag) != null) return null
+        if (damien.nodeworks.script.cpu.BlockHandlerRegistry.find(networkSnapshot?.networkId, apiName) != null) return null
         val registries = level.registryAccess()
         for (rule in recipeRules) {
             if (rule.active && rule.matches(api, registries)) return ResolvedHandler(rule.handler, rule)
@@ -2215,7 +2215,6 @@ class ScriptEngine(
                         )
                     )
                 }
-
 
                 /** Post-callback cleanup: anything the user's handler didn't drain from
                  *  the CPU buffer is dropped at the CPU's position and an error is

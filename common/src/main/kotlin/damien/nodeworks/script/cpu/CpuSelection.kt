@@ -3,14 +3,9 @@ package damien.nodeworks.script.cpu
 /**
  * Picks the CPU a new craft runs on.
  *
- * Smallest buffer first, so a craft uses the smallest CPU that can hold it and big
- * CPUs stay free for the crafts only they can run. Players can then build CPUs of
- * different sizes on purpose: 64 planks for an auto-restock should not tie up the
- * 300k-buffer CPU.
- *
- * Among CPUs with the same buffer, the fastest goes first: higher throttle (every op's
- * cost falls with it), then more threads. Position breaks any remaining tie, so the
- * same CPU wins every time.
+ * A CPU may take a craft when it is formed, free right now, has room for the craft in an
+ * empty buffer and in what its leftovers leave, and sits in a ticking chunk. Of those,
+ * [ORDER] goes first: largest buffer first, so a craft lands where it has the most room.
  *
  * Kept free of block entities so it can be unit-tested without a world.
  */
@@ -19,14 +14,11 @@ object CpuSelection {
     /** What [ORDER] looks at for one CPU. [posKey] is the CPU's `BlockPos.asLong()`. */
     data class Stats(
         val bufferCapacity: Long,
-        val throttle: Float,
-        val threadCount: Int,
         val posKey: Long,
     )
 
-    val ORDER: Comparator<Stats> = compareBy<Stats> { it.bufferCapacity }
-        .thenByDescending { it.throttle }
-        .thenByDescending { it.threadCount }
+    /** Largest buffer first, position breaking ties so the same CPU wins every time. */
+    val ORDER: Comparator<Stats> = compareByDescending<Stats> { it.bufferCapacity }
         .thenBy { it.posKey }
 
     /** One formed CPU as [select] sees it. */
@@ -62,8 +54,8 @@ object CpuSelection {
      *
      * A CPU whose chunk isn't ticking is skipped. When nothing is chosen, the reason is
      * [ALL_BUSY] if a busy CPU could fit the craft, [NOT_TICKING] if only CPUs in
-     * non-ticking chunks could, otherwise the rejection of the largest CPU (count capacity, then types capacity),
-     * the most useful upgrade advice for the player.
+     * non-ticking chunks could, otherwise the rejection of the largest CPU (count capacity,
+     * then types capacity), the most useful upgrade advice for the player.
      */
     fun <T> select(
         candidates: List<Candidate<T>>,

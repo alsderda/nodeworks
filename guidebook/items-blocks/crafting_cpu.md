@@ -113,10 +113,9 @@ Co-Processor faces to crank the speed.
 
 ## Multiple CPUs
 
-With several CPUs on one network, each craft goes to the **smallest idle CPU
-whose buffer can hold it**. Among CPUs with the same buffer size, the fastest
-one wins. So a few small CPUs keep everyday crafts and auto-restocking off your
-big CPU, and it stays free for the crafts only it can run.
+Nodeworks picks the largest idle CPU with enough free space.
+If a CPU looks idle but gets skipped, check its buffer for leftover items
+and make sure its chunk is ticking.
 
 ## Recipes
 
