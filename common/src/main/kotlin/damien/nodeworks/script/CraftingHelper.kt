@@ -345,7 +345,7 @@ object CraftingHelper {
             .map { cpu ->
                 CpuSelection.Candidate(
                     cpu = cpu,
-                    stats = CpuSelection.Stats(cpu.bufferCapacity, cpu.throttle, cpu.scheduler.threadCount, cpu.blockPos.asLong()),
+                    stats = CpuSelection.Stats(cpu.bufferCapacity, cpu.blockPos.asLong()),
                     typesCapacity = cpu.bufferTypesCapacity,
                     countUsed = cpu.bufferUsed,
                     typesUsed = cpu.bufferTypesUsed,

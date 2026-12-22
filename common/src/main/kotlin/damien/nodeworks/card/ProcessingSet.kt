@@ -106,7 +106,13 @@ class ProcessingSet(properties: Properties) : Item(properties) {
      *  (so a Strength Potion ingredient renders as the strength variant).
      *  Returns absent when the set hasn't been configured. */
     override fun getTooltipImage(stack: ItemStack): java.util.Optional<net.minecraft.world.inventory.tooltip.TooltipComponent> {
-        val registries = ProcessingSetTooltip.registries()
+        // Tooltip rendering runs client-side; grab the client level's
+        // synced registries so component-bearing entries (potions, dyed
+        // armor) parse with their full identity instead of degrading to
+        // bare items. Falls back to an empty provider if the player isn't
+        // in a world (main menu, etc.).
+        val registries = net.minecraft.client.Minecraft.getInstance().level?.registryAccess()
+            ?: net.minecraft.core.HolderLookup.Provider.create(java.util.stream.Stream.empty())
         val rawInputs = getInputs(stack, registries)
         val inputSlots = getInputPositions(stack)
         // Place each input at its configured grid slot so the tooltip
@@ -153,14 +159,6 @@ class ProcessingSet(properties: Properties) : Item(properties) {
         private const val SERIAL_KEY = "serial"
         private const val FUZZY_KEY = "fuzzy"
         private const val METADATA_ANY_KEY = "metadataAny"
-
-        /** Every key the recipe itself is stored under. */
-        private val RECIPE_KEYS = setOf(
-            INPUTS_V2_KEY, OUTPUTS_V2_KEY, INPUTS_KEY, INPUT_COUNTS_KEY, INPUT_SLOTS_KEY,
-            OUTPUTS_KEY, OUTPUT_COUNTS_KEY, OUTPUT_SLOTS_KEY, NAME_KEY, TIMEOUT_KEY,
-            SERIAL_KEY, FUZZY_KEY, METADATA_ANY_KEY,
-        )
-
         /** A set holds up to 27 inputs on a 3 wide by 9 tall grid and up to 9 outputs. Cards
          *  saved before the grid grew use positions 0 to 8 and 0 to 2 and load unchanged. */
         const val INPUT_COLS = 3
@@ -294,9 +292,7 @@ class ProcessingSet(properties: Properties) : Item(properties) {
             metadataAny: Boolean = false,
         ) {
             val ops = RegistryOps.create(NbtOps.INSTANCE, registryAccess)
-            // Other mods and datapacks may keep data of their own on a set.
-            val tag = stack.get(DataComponents.CUSTOM_DATA)?.copyTag() ?: CompoundTag()
-            for (key in RECIPE_KEYS) tag.remove(key)
+            val tag = CompoundTag()
             tag.putString(NAME_KEY, name)
 
             tag.put(INPUTS_V2_KEY, encodeIngredients(inputs, inputPositions, ops))
@@ -426,12 +422,4 @@ class ProcessingSet(properties: Properties) : Item(properties) {
         fun computeRecipeId(stack: ItemStack, registries: net.minecraft.core.HolderLookup.Provider): String =
             RecipeId.of(getInputs(stack, registries), getOutputs(stack, registries), isFuzzy(stack), registries)
     }
-}
-
-// Keep client-only types out of ProcessingSet's bytecode. A dedicated server
-// may recompute its stack frames during class transformation.
-private object ProcessingSetTooltip {
-    fun registries(): net.minecraft.core.HolderLookup.Provider =
-        net.minecraft.client.Minecraft.getInstance().level?.registryAccess()
-            ?: net.minecraft.core.HolderLookup.Provider.create(java.util.stream.Stream.empty())
 }

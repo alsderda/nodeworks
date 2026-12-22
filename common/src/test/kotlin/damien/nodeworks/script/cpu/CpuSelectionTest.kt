@@ -8,13 +8,12 @@ import org.junit.jupiter.api.Test
 
 class CpuSelectionTest {
 
-    private fun stats(buffer: Long, throttle: Float = 1.0f, threads: Int = 1, pos: Long = 0L) =
-        Stats(buffer, throttle, threads, pos)
+    private fun stats(buffer: Long, pos: Long = 0L) = Stats(buffer, pos)
 
     // ---- ORDER --------------------------------------------------------
 
     @Test
-    fun defaultOrderIsLargestBufferFirst() {
+    fun orderIsLargestBufferFirst() {
         val huge = stats(300_000)
         val small = stats(1_000)
         val mid = stats(20_000)
@@ -35,14 +34,12 @@ class CpuSelectionTest {
         name: String,
         buffer: Long,
         types: Int = 64,
-        throttle: Float = 1.0f,
-        threads: Int = 1,
         pos: Long = 0L,
         countUsed: Long = 0L,
         typesUsed: Int = 0,
         accepting: Boolean = true,
         ticking: Boolean = true,
-    ) = Candidate(name, stats(buffer, throttle, threads, pos), types, countUsed, typesUsed, accepting, ticking)
+    ) = Candidate(name, stats(buffer, pos), types, countUsed, typesUsed, accepting, ticking)
 
     /** A craft that needs [count] items and [types] types of room, with the same
      *  messages [CpuFeasibility.check] gives. */
@@ -55,7 +52,7 @@ class CpuSelectionTest {
     }
 
     @Test
-    fun craftTakesTheLargestCpuByDefault() {
+    fun craftTakesTheLargestCpu() {
         val cpus = listOf(cpu("small", 1_000), cpu("tiny", 32), cpu("huge", 300_000))
         assertEquals(Outcome.Chosen("huge"), CpuSelection.select(cpus, needs(64)))
     }
@@ -101,8 +98,8 @@ class CpuSelectionTest {
     fun equalBufferRejectionComesFromTheCpuWithMoreTypes() {
         // Equal buffers, the one holding more types gives the useful reason.
         val cpus = listOf(
-            cpu("fast16", 1_000, types = 16, throttle = 1.3f, pos = 1),
-            cpu("slow12", 1_000, types = 12, throttle = 0.7f, pos = 2),
+            cpu("types16", 1_000, types = 16, pos = 1),
+            cpu("types12", 1_000, types = 12, pos = 2),
         )
         assertEquals(Outcome.Rejected<String>("needs 17 types, holds 16"), CpuSelection.select(cpus, needs(64, types = 17)))
     }

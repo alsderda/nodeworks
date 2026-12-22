@@ -14,8 +14,6 @@ object CpuSelection {
     /** What [ORDER] looks at for one CPU. [posKey] is the CPU's `BlockPos.asLong()`. */
     data class Stats(
         val bufferCapacity: Long,
-        val throttle: Float,
-        val threadCount: Int,
         val posKey: Long,
     )
 

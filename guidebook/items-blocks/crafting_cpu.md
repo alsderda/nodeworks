@@ -113,7 +113,7 @@ Co-Processor faces to crank the speed.
 
 ## Multiple CPUs
 
-By default, Nodeworks picks the largest idle CPU with enough free space.
+Nodeworks picks the largest idle CPU with enough free space.
 If a CPU looks idle but gets skipped, check its buffer for leftover items
 and make sure its chunk is ticking.
 
