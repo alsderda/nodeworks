@@ -111,7 +111,6 @@ open class ProcessingHandlerBlockEntity(
     open fun boundSetNames(): List<String> =
         if (processingApiName.isEmpty()) emptyList() else listOf(processingApiName)
 
-    /** Whether this Handler runs the set [apiName]. */
     open fun handles(apiName: String): Boolean = apiName.isNotEmpty() && apiName == processingApiName
 
     /** False for a Handler whose binding is a list, so the single-set bind and

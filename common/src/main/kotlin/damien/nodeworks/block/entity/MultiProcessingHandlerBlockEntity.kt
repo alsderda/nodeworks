@@ -26,23 +26,6 @@ class MultiProcessingHandlerBlockEntity(
 
     private val boundSets = LinkedHashSet<String>()
 
-    /**
-     * Settings an earlier build of this fork saved here and this build no longer reads
-     * (Tags mode, its tag, the Distributed toggle). Kept and written back untouched, so
-     * loading a world in this build never loses them.
-     *
-     * A Handler saved in Tags mode stays dormant here: its Recipes list was hidden while
-     * the tag ran, so it binds nothing until the player picks a set, which clears the
-     * old mode, see [bindSet].
-     */
-    private var legacyTagMode: Boolean? = null
-    private var legacyRecipeTag: String? = null
-    private var legacyDistributed: Boolean? = null
-
-    /** The tag of an old Tags-mode save this Handler is dormant for, empty when it isn't. */
-    val legacyTag: String
-        get() = if (legacyTagMode == true) legacyRecipeTag.orEmpty().ifEmpty { "?" } else ""
-
     /** Every input of every bound set routes to Storage Cards on this channel. */
     var inputChannel: DyeColor = DyeColor.BLUE
         private set
@@ -64,21 +47,9 @@ class MultiProcessingHandlerBlockEntity(
         markDirtyAndSync()
     }
 
-    override fun boundSetNames(): List<String> = if (legacyTagMode == true) emptyList() else boundSets.toList()
+    override fun boundSetNames(): List<String> = boundSets.toList()
 
-    override fun handles(apiName: String): Boolean = legacyTagMode != true && apiName in boundSets
-
-    /** The Recipes list whatever else is active, for screens that show it. */
-    fun savedSetNames(): List<String> = boundSets.toList()
-
-    /** Leave an old Tags-mode save, the Recipes list becomes live. The old tag itself is
-     *  still kept for an upgrade, as Tags mode kept the Recipes list. */
-    fun clearLegacyTagMode() {
-        if (legacyTagMode == null) return
-        legacyTagMode = null
-        markDirtyAndSync()
-        syncRegistry()
-    }
+    override fun handles(apiName: String): Boolean = apiName in boundSets
 
     override fun getInputChannel(key: damien.nodeworks.script.BufferKey.Key): DyeColor = inputChannel
 
@@ -88,9 +59,7 @@ class MultiProcessingHandlerBlockEntity(
     /** True when the set was not bound before. The caller checks the cap and the
      *  claim rule first, this only records the result. */
     fun bindSet(name: String): Boolean {
-        if (name.isEmpty()) return false
-        if (legacyTagMode == true) clearLegacyTagMode()
-        if (!boundSets.add(name)) return false
+        if (name.isEmpty() || !boundSets.add(name)) return false
         markDirtyAndSync()
         syncRegistry()
         return true
@@ -119,9 +88,6 @@ class MultiProcessingHandlerBlockEntity(
         output.putBoolean("parallel", parallel)
         output.putInt("boundCount", boundSets.size)
         for ((index, name) in boundSets.withIndex()) output.putString("bound$index", name)
-        legacyTagMode?.let { output.putBoolean(KEY_TAG_MODE, it) }
-        legacyRecipeTag?.let { output.putString(KEY_RECIPE_TAG, it) }
-        legacyDistributed?.let { output.putBoolean(KEY_DISTRIBUTED, it) }
     }
 
     override fun loadAdditional(input: ValueInput) {
@@ -137,16 +103,9 @@ class MultiProcessingHandlerBlockEntity(
             val name = input.getStringOr("bound$index", "")
             if (name.isNotEmpty()) boundSets.add(name)
         }
-        legacyTagMode = input.getBooleanOr(KEY_TAG_MODE, false).takeIf { it }
-        legacyRecipeTag = input.getStringOr(KEY_RECIPE_TAG, "").takeIf { it.isNotEmpty() }
-        legacyDistributed = input.getBooleanOr(KEY_DISTRIBUTED, true).takeIf { !it }
     }
 
     companion object {
         const val MAX_SAVED_SETS = 64
-        /** Keys of the settings in [legacyTagMode], [legacyRecipeTag] and [legacyDistributed]. */
-        const val KEY_TAG_MODE = "tagMode"
-        const val KEY_RECIPE_TAG = "recipeTag"
-        const val KEY_DISTRIBUTED = "distributed"
     }
 }

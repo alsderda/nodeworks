@@ -17,9 +17,6 @@ data class MultiProcessingHandlerOpenData(
     val inputChannelId: Int,
     val outputChannelId: Int,
     val sets: List<SetEntry>,
-    /** The tag of an old Tags-mode save the Handler sits dormant for, empty when it
-     *  isn't, see [damien.nodeworks.block.entity.MultiProcessingHandlerBlockEntity.legacyTag]. */
-    val legacyTag: String = "",
 ) {
     /** One Processing Set on the parent network. [claimedBy] names what else handles
      *  it, a script or another handler block, and is empty when it is free. */
@@ -29,8 +26,7 @@ data class MultiProcessingHandlerOpenData(
         /** Sets one open packet carries, each with up to twelve item stacks. A network
          *  with more shows the first this many. */
         const val MAX_SETS_ON_WIRE = 256
-        const val MAX_CLAIM = 96
-        const val MAX_LEGACY_TAG = 64
+        const val MAX_CLAIM = 64
 
         val STREAM_CODEC: StreamCodec<FriendlyByteBuf, MultiProcessingHandlerOpenData> =
             object : StreamCodec<FriendlyByteBuf, MultiProcessingHandlerOpenData> {
@@ -49,8 +45,7 @@ data class MultiProcessingHandlerOpenData(
                         val claimedBy = buf.readUtf(MAX_CLAIM)
                         sets.add(SetEntry(set, claimedBy))
                     }
-                    val legacyTag = buf.readUtf(MAX_LEGACY_TAG)
-                    return MultiProcessingHandlerOpenData(pos, maxSets, bound, inputChannel, outputChannel, sets, legacyTag)
+                    return MultiProcessingHandlerOpenData(pos, maxSets, bound, inputChannel, outputChannel, sets)
                 }
 
                 override fun encode(buf: FriendlyByteBuf, data: MultiProcessingHandlerOpenData) {
@@ -63,9 +58,8 @@ data class MultiProcessingHandlerOpenData(
                     buf.writeVarInt(data.sets.size.coerceAtMost(MAX_SETS_ON_WIRE))
                     for (entry in data.sets.take(MAX_SETS_ON_WIRE)) {
                         ProcessingHandlerOpenData.encodeSet(buf, entry.set)
-                        buf.writeUtf(entry.claimedBy.take(MAX_CLAIM), MAX_CLAIM)
+                        buf.writeUtf(entry.claimedBy, MAX_CLAIM)
                     }
-                    buf.writeUtf(data.legacyTag.take(MAX_LEGACY_TAG), MAX_LEGACY_TAG)
                 }
             }
     }

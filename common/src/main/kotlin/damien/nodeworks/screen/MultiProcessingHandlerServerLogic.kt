@@ -22,14 +22,11 @@ object MultiProcessingHandlerServerLogic {
             self.unbindSet(apiName)
             return
         }
-        if (apiName in self.savedSetNames()) {
-            // Ticking a set of a dormant Tags-mode save takes the Handler out of it.
-            self.clearLegacyTagMode()
-            return
-        }
-        if (self.savedSetNames().size >= ServerPolicy.current.multiHandlerMaxSets) return
+        if (self.handles(apiName)) return
+        if (self.boundSetNames().size >= ServerPolicy.current.multiHandlerMaxSets) return
         val snapshot = ProcessingHandlerServerLogic.parentSnapshot(level, self)
-        snapshot.findProcessingApiByName(apiName) ?: return
+        val onNetwork = snapshot.processingApis.any { storage -> storage.apis.any { it.name == apiName } }
+        if (!onNetwork) return
         if (ProcessingHandlerServerLogic.claimedBy(level, self, apiName, snapshot) != null) return
         self.bindSet(apiName)
     }
@@ -38,11 +35,12 @@ object MultiProcessingHandlerServerLogic {
         val snapshot = ProcessingHandlerServerLogic.parentSnapshot(level, entity)
         // The packet carries a capped number of sets. This Handler's own go first so a big
         // network never cuts them off.
-        val saved = entity.savedSetNames().toHashSet()
+        val bound = entity.boundSetNames()
+        val own = bound.toHashSet()
         val onNetwork = snapshot.processingApis.asSequence()
             .flatMap { it.apis.asSequence() }
             .distinctBy { it.name }
-            .sortedBy { if (it.name in saved) 0 else 1 }
+            .sortedBy { if (it.name in own) 0 else 1 }
             .take(MultiProcessingHandlerOpenData.MAX_SETS_ON_WIRE)
             .map { api ->
                 MultiProcessingHandlerOpenData.SetEntry(
@@ -54,18 +52,17 @@ object MultiProcessingHandlerServerLogic {
         // A bound set that left the network still shows, with no recipe, so the player
         // can see it is missing and uncheck it. It comes back to life when the set does.
         val present = onNetwork.mapTo(HashSet()) { it.set.name }
-        val missing = entity.savedSetNames().filter { it !in present }.map { name ->
+        val missing = bound.filter { it !in present }.map { name ->
             MultiProcessingHandlerOpenData.SetEntry(ProcessingHandlerOpenData.AvailableSet(name, emptyList(), emptyList()), "")
         }
         val sets = onNetwork + missing
         return MultiProcessingHandlerOpenData(
             pos = entity.blockPos,
             maxSets = ServerPolicy.current.multiHandlerMaxSets,
-            bound = entity.savedSetNames(),
+            bound = bound,
             inputChannelId = entity.inputChannel.id,
             outputChannelId = entity.outputChannel.id,
             sets = sets,
-            legacyTag = entity.legacyTag,
         )
     }
 

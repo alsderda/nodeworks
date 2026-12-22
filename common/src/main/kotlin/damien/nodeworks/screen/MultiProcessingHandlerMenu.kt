@@ -30,10 +30,6 @@ class MultiProcessingHandlerMenu(
     var bound: List<String> = emptyList()
         private set
 
-    /** The tag of an old Tags-mode save the Handler sits dormant for, empty when not. */
-    var legacyTag: String = ""
-        private set
-
     /** Bumped on every sync so the screen rebuilds its rows only then. */
     var version: Int = 0
         private set
@@ -42,7 +38,6 @@ class MultiProcessingHandlerMenu(
         sets = data.sets
         maxSets = data.maxSets
         bound = data.bound
-        legacyTag = data.legacyTag
         version++
     }
 

@@ -154,14 +154,13 @@ class ProcessingSet(properties: Properties) : Item(properties) {
         private const val FUZZY_KEY = "fuzzy"
         private const val METADATA_ANY_KEY = "metadataAny"
 
-        /** Every key the recipe itself is stored under. Anything else in a set's custom
-         *  data (such as the `recipeTag` an earlier build of this fork wrote) survives a
-         *  re-save in the editor. */
+        /** Every key the recipe itself is stored under. */
         private val RECIPE_KEYS = setOf(
             INPUTS_V2_KEY, OUTPUTS_V2_KEY, INPUTS_KEY, INPUT_COUNTS_KEY, INPUT_SLOTS_KEY,
             OUTPUTS_KEY, OUTPUT_COUNTS_KEY, OUTPUT_SLOTS_KEY, NAME_KEY, TIMEOUT_KEY,
             SERIAL_KEY, FUZZY_KEY, METADATA_ANY_KEY,
         )
+
         /** A set holds up to 27 inputs on a 3 wide by 9 tall grid and up to 9 outputs. Cards
          *  saved before the grid grew use positions 0 to 8 and 0 to 2 and load unchanged. */
         const val INPUT_COLS = 3
@@ -295,8 +294,7 @@ class ProcessingSet(properties: Properties) : Item(properties) {
             metadataAny: Boolean = false,
         ) {
             val ops = RegistryOps.create(NbtOps.INSTANCE, registryAccess)
-            // Keys the recipe doesn't own stay, so re-saving a set never drops a setting
-            // an older build or another mod wrote on it.
+            // Other mods and datapacks may keep data of their own on a set.
             val tag = stack.get(DataComponents.CUSTOM_DATA)?.copyTag() ?: CompoundTag()
             for (key in RECIPE_KEYS) tag.remove(key)
             tag.putString(NAME_KEY, name)

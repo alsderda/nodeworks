@@ -14,7 +14,6 @@ Player-facing docs live in [`guidebook/`](guidebook/) as Markdown + YAML + embed
 references.
 
 - **[Contributor authoring guide](docs/authoring.md)**, how to add pages, build and import 3D scenes, and finish wiring the GuideME integration.
-- **[Saved data from earlier fork builds](docs/legacy-settings.md)**, what this build keeps from builds that had recipe tags and the Distributed toggle.
 
 ## Adding to the Lua API
 

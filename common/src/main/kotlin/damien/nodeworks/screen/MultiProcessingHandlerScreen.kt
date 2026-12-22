@@ -184,7 +184,7 @@ class MultiProcessingHandlerScreen(
 
     /** The bound list the screen trusts: the block entity once it has synced,
      *  otherwise what the server sent with the menu. */
-    private fun boundNames(): List<String> = entity()?.savedSetNames() ?: menu.bound
+    private fun boundNames(): List<String> = entity()?.boundSetNames() ?: menu.bound
 
     private fun syncFromState() {
         if (menu.version != rowsVersion) {
@@ -238,7 +238,7 @@ class MultiProcessingHandlerScreen(
             damien.nodeworks.network.NetworkSettingsRegistry.getColor(it)
         } ?: 0x888888
         NineSlice.drawTitleBar(graphics, font, title, leftPos, topPos, imageWidth, TOP_BAR_H, networkColor)
-        drawCounter(graphics, mouseX, mouseY)
+        drawCounter(graphics)
         drawList(graphics, mouseX, mouseY)
         drawFooter(graphics, mouseX, mouseY)
     }
@@ -252,22 +252,12 @@ class MultiProcessingHandlerScreen(
         }
     }
 
-    private fun drawCounter(graphics: GuiGraphicsExtractor, mouseX: Int, mouseY: Int) {
+    private fun drawCounter(graphics: GuiGraphicsExtractor) {
         val cap = menu.maxSets
-        val legacy = menu.legacyTag
-        // A Handler saved in the old Tags mode runs nothing until the player picks again.
-        val text = if (legacy.isNotEmpty()) "Idle" else "${frameBound.size} / $cap"
+        val text = "${frameBound.size} / $cap"
         val x = leftPos + IMAGE_W - OUTER_PAD - font.width(text)
         val y = topPos + SEARCH_Y + (SEARCH_H - font.lineHeight) / 2 + 1
-        graphics.drawString(font, text, x, y, if (legacy.isNotEmpty() || frameBound.size >= cap) ORANGE else WHITE)
-        if (legacy.isNotEmpty() && mouseX >= x && mouseX < x + font.width(text) && mouseY >= y - 2 && mouseY < y + font.lineHeight + 2) {
-            queueTooltip(
-                mouseX, mouseY,
-                "Saved in Tags mode (tag $legacy), which",
-                "this build doesn't run. Tick a set to",
-                "use this list. The old tag stays saved.",
-            )
-        }
+        graphics.drawString(font, text, x, y, if (frameBound.size >= cap) ORANGE else WHITE)
     }
 
     private fun listInterior(): IntArray {

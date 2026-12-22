@@ -843,6 +843,7 @@ class Nodeworks(modBus: IEventBus, container: ModContainer) {
                 entity.setParallel(payload.enabled)
             }
         }
+
         registrar.playToServer(SetCardNamePayload.TYPE, SetCardNamePayload.CODEC) { payload, context ->
             context.enqueueWork {
                 val player = context.player()

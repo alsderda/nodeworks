@@ -50,9 +50,9 @@ object ProcessingHandlerServerLogic {
         // Other handler blocks on the same parent network. Same-pos entries are this
         // handler itself, re-binding to the same recipe is fine.
         val networkId = parentSnapshot.networkId ?: return null
-        val registry = damien.nodeworks.script.cpu.BlockHandlerRegistry
-        val owner = registry.find(networkId, apiName) ?: return null
-        return if (owner == self.blockPos) null else "a handler at ${owner.x}, ${owner.y}, ${owner.z}"
+        val owner = damien.nodeworks.script.cpu.BlockHandlerRegistry.find(networkId, apiName) ?: return null
+        if (owner == self.blockPos) return null
+        return "a handler at ${owner.x}, ${owner.y}, ${owner.z}"
     }
 
     /**
